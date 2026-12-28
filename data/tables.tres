@@ -1,0 +1,46 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://data/catalog.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+records = {
+	"duffle": [
+		{"id": "bandage", "weight": 30, "min": 1, "max": 2},
+		{"id": "ammo_556", "weight": 28, "min": 1, "max": 2},
+		{"id": "wire_spool", "weight": 25, "min": 1, "max": 1},
+		{"id": "medkit", "weight": 12, "min": 1, "max": 1},
+		{"id": "radio", "weight": 5, "min": 1, "max": 1},
+	],
+	"weapon_crate": [
+		{"id":"Rifleman","weight":9,"min":1,"max":1},
+		{"id":"Scout","weight":10,"min":1,"max":1},
+		{"id":"Breacher","weight":7,"min":1,"max":1},
+		{"id":"ammo_9","weight":19,"min":1,"max":3},
+		{"id":"ammo_12","weight":16,"min":1,"max":3},
+		{"id":"grenade","weight":8,"min":1,"max":1},
+		{"id": "ammo_556", "weight": 45, "min": 1, "max": 3},
+		{"id": "weapon_part", "weight": 30, "min": 1, "max": 1},
+		{"id": "radio", "weight": 8, "min": 1, "max": 1},
+		{"id": "bandage", "weight": 17, "min": 1, "max": 1},
+	],
+	"toolbox": [
+		{"id": "wire_spool", "weight": 40, "min": 1, "max": 2},
+		{"id": "weapon_part", "weight": 30, "min": 1, "max": 1},
+		{"id": "radio", "weight": 10, "min": 1, "max": 1},
+		{"id": "ammo_556", "weight": 20, "min": 1, "max": 1},
+	],
+	"filing_cabinet": [
+		{"id": "wire_spool", "weight": 34, "min": 1, "max": 1},
+		{"id": "bandage", "weight": 24, "min": 1, "max": 1},
+		{"id": "radio", "weight": 10, "min": 1, "max": 1},
+		{"id": "ammo_556", "weight": 32, "min": 1, "max": 2},
+	],
+	"scav_body": [
+		{"id": "ammo_556", "weight": 35, "min": 1, "max": 2},
+		{"id": "bandage", "weight": 25, "min": 1, "max": 1},
+		{"id": "weapon_part", "weight": 18, "min": 1, "max": 1},
+		{"id": "radio", "weight": 7, "min": 1, "max": 1},
+		{"id": "wire_spool", "weight": 15, "min": 1, "max": 1},
+	],
+}

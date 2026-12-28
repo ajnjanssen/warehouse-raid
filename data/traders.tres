@@ -1,0 +1,38 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://data/catalog.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+entries = [
+	{
+		"id": "quartermaster",
+		"name": "Quartermaster Hale",
+		"role": "Warehouse Quartermaster",
+		"portrait": "H",
+		"greeting": "Keep your paperwork dry and your rifle cleaner than the floor.",
+		"district": "The west loading lanes are watched. The old records room is less obvious.",
+		"supplies": "I move ammunition, parts and whatever the freight crews leave behind.",
+		"stock": ["Rifleman","Scout","Breacher","ammo_556","ammo_9","ammo_12","grenade","plate","helmet","rig","pack","weapon_part","wire_spool","radio"],
+	},
+	{
+		"id": "medic",
+		"name": "Medic Varga",
+		"role": "Field Medic",
+		"portrait": "V",
+		"greeting": "Sit down if you are bleeding. If you are not, tell me what you need.",
+		"district": "Cold storage lost power three nights ago. The medical case should still be sealed.",
+		"supplies": "Bandages stop bleeding. A trauma kit can restore condition; a splint will not heal a wound.",
+		"stock": ["bandage", "medkit", "splint","tourniquet"],
+	},
+	{
+		"id": "fixer",
+		"name": "Fixer Rook",
+		"role": "Independent Broker",
+		"portrait": "R",
+		"greeting": "I trade in quiet exits, clean radios and useful information.",
+		"district": "The canal gate sticks unless you approach from the service corridor.",
+		"supplies": "Bring back intact radios and wire. I pay better for things that still work.",
+		"stock": ["radio", "wire_spool", "weapon_part", "ammo_556"],
+	},
+]

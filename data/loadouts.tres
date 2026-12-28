@@ -1,0 +1,59 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://data/catalog.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+records = {
+	"Rifleman": {
+		"health": 100.0,
+		"mag": 30,
+		"reserve": 60,
+		"armor_rating": 0.08,
+		"speed": 1.0,
+		"damage": 34.0,
+		"fire_interval": 0.1,
+		"pellets": 1,
+		"spread": 0.012,
+		"range": 920.0,
+		"sound": "rifle",
+		"weapon": "5.56 carbine",
+		"armor": "Class II plate carrier",
+		"rig": "8-slot tactical chest rig",
+		"medical": "Field bandage",
+	},
+	"Scout": {
+		"health": 85.0,
+		"mag": 24,
+		"reserve": 72,
+		"armor_rating": 0.0,
+		"speed": 1.12,
+		"damage": 25.0,
+		"fire_interval": 0.14,
+		"pellets": 1,
+		"spread": 0.009,
+		"range": 760.0,
+		"sound": "rifle",
+		"weapon": "Compact 9mm carbine",
+		"armor": "Soft armor vest",
+		"rig": "8-slot light rig",
+		"medical": "Small first-aid kit",
+	},
+	"Breacher": {
+		"health": 125.0,
+		"mag": 20,
+		"reserve": 40,
+		"armor_rating": 0.18,
+		"speed": 0.9,
+		"damage": 12.0,
+		"fire_interval": 0.72,
+		"pellets": 7,
+		"spread": 0.22,
+		"range": 540.0,
+		"sound": "shotgun",
+		"weapon": "12-gauge shotgun",
+		"armor": "Heavy plate carrier",
+		"rig": "8-slot utility rig",
+		"medical": "Trauma dressing",
+	},
+}

@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="Warehouse Raid"
-config/description="Top-down extraction greybox. One warehouse, one scav, one way out."
+config/description="Warehouse Raid | Tactical extraction"
 run/main_scene="res://scenes/start_screen.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 run/flush_stdout_on_print=true
@@ -21,7 +21,11 @@ config/icon="res://icon.svg"
 
 NoiseBus="*res://scripts/noise_bus.gd"
 LootDatabase="*res://scripts/loot_database.gd"
+SaveManager="*res://scripts/save_manager.gd"
 GameManager="*res://scripts/game_manager.gd"
+QuestManager="*res://scripts/quest_manager.gd"
+AudioManager="*res://scripts/audio_manager.gd"
+NetworkManager="*res://scripts/network_manager.gd"
 
 [display]
 
@@ -31,6 +35,10 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
 [layer_names]
+
+3d_physics/layer_1="Structure"
+3d_physics/layer_2="Operators"
+3d_physics/layer_3="Timber"
 
 2d_physics/layer_1="concrete"
 2d_physics/layer_2="wood"
@@ -42,6 +50,7 @@ window/stretch/aspect="expand"
 
 [rendering]
 
-textures/canvas_textures/default_texture_filter=0
+textures/canvas_textures/default_texture_filter=1
+anti_aliasing/quality/msaa_3d=1
 renderer/rendering_method="gl_compatibility"
 environment/defaults/default_clear_color=Color(0, 0, 0, 1)

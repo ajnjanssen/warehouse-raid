@@ -1,126 +1,20 @@
 extends Node
 
-const LOADOUTS := {
-	"Rifleman": {
-		"health": 100.0,
-		"mag": 30,
-		"reserve": 60,
-		"armor_rating": 0.08,
-		"speed": 1.0,
-		"damage": 34.0,
-		"fire_interval": 0.1,
-		"pellets": 1,
-		"spread": 0.012,
-		"range": 920.0,
-		"sound": "rifle",
-		"weapon": "5.56 carbine",
-		"armor": "Class II plate carrier",
-		"rig": "8-slot tactical chest rig",
-		"medical": "Field bandage",
-	},
-	"Scout": {
-		"health": 85.0,
-		"mag": 24,
-		"reserve": 72,
-		"armor_rating": 0.0,
-		"speed": 1.12,
-		"damage": 25.0,
-		"fire_interval": 0.14,
-		"pellets": 1,
-		"spread": 0.009,
-		"range": 760.0,
-		"sound": "rifle",
-		"weapon": "Compact 9mm carbine",
-		"armor": "Soft armor vest",
-		"rig": "8-slot light rig",
-		"medical": "Small first-aid kit",
-	},
-	"Breacher": {
-		"health": 125.0,
-		"mag": 20,
-		"reserve": 40,
-		"armor_rating": 0.18,
-		"speed": 0.9,
-		"damage": 12.0,
-		"fire_interval": 0.72,
-		"pellets": 7,
-		"spread": 0.22,
-		"range": 540.0,
-		"sound": "shotgun",
-		"weapon": "12-gauge shotgun",
-		"armor": "Heavy plate carrier",
-		"rig": "8-slot utility rig",
-		"medical": "Trauma dressing",
-	},
-}
+const Armory=preload("res://scripts/armory.gd")
+const Grid=preload("res://scripts/field_grid.gd")
+var raid_report:Dictionary={}
+var first_issue:=false
 
-const QUESTS := [
-	{
-		"id": "manifest",
-		"name": "Missing Manifest",
-		"trader": "Quartermaster Hale",
-		"description": "Recover the dispatch manifest from the warehouse offices.",
-		"item_name": "Dispatch Manifest",
-		"item_id": "quest_manifest",
-		"reward": 4500,
-	},
-	{
-		"id": "medical_case",
-		"name": "Cold Storage",
-		"trader": "Medic Varga",
-		"description": "Find the sealed medical case in the storage wing.",
-		"item_name": "Sealed Medical Case",
-		"item_id": "quest_medical_case",
-		"reward": 5200,
-	},
-	{
-		"id": "tool_crate",
-		"name": "Cut the Supply Line",
-		"trader": "Quartermaster Hale",
-		"description": "Locate the marked tool crate among the freight pallets.",
-		"item_name": "Marked Tool Crate",
-		"item_id": "quest_tool_crate",
-		"reward": 3800,
-	},
-]
+var LOADOUTS = preload("res://data/loadouts.tres").records
 
-const TRADERS := [
-	{
-		"id": "quartermaster",
-		"name": "Quartermaster Hale",
-		"role": "Warehouse Quartermaster",
-		"portrait": "H",
-		"greeting": "Keep your paperwork dry and your rifle cleaner than the floor.",
-		"district": "The west loading lanes are watched. The old records room is less obvious.",
-		"supplies": "I move ammunition, parts and whatever the freight crews leave behind.",
-		"stock": ["ammo_556", "weapon_part", "wire_spool", "radio"],
-	},
-	{
-		"id": "medic",
-		"name": "Medic Varga",
-		"role": "Field Medic",
-		"portrait": "V",
-		"greeting": "Sit down if you are bleeding. If you are not, tell me what you need.",
-		"district": "Cold storage lost power three nights ago. The medical case should still be sealed.",
-		"supplies": "Bandages stop bleeding. A trauma kit can restore condition; a splint will not heal a wound.",
-		"stock": ["bandage", "medkit", "splint"],
-	},
-	{
-		"id": "fixer",
-		"name": "Fixer Rook",
-		"role": "Independent Broker",
-		"portrait": "R",
-		"greeting": "I trade in quiet exits, clean radios and useful information.",
-		"district": "The canal gate sticks unless you approach from the service corridor.",
-		"supplies": "Bring back intact radios and wire. I pay better for things that still work.",
-		"stock": ["radio", "wire_spool", "weapon_part", "ammo_556"],
-	},
-]
+var QUESTS = preload("res://data/quests.tres").entries
+
+var TRADERS = preload("res://data/traders.tres").entries
 
 const STATIONS := {
 	"workbench": {"name": "Workbench", "description": "Repack ammunition and maintain field equipment.", "upgrade_cost": 3200},
 	"med_station": {"name": "Medical Station", "description": "Prepare basic trauma supplies.", "upgrade_cost": 2800},
-	"intel_desk": {"name": "Intelligence Desk", "description": "Map reports and contract leads.", "upgrade_cost": 4200},
+	"intel_desk": {"name": "Intelligence Desk", "description": "Survey contract sectors on the map. Level 2 marks possible stashes.", "upgrade_cost": 4200},
 }
 
 var selected_loadout := "Rifleman"
@@ -137,8 +31,8 @@ var station_levels: Dictionary = {"workbench": 0, "med_station": 0, "intel_desk"
 func _ready() -> void:
 	raid_inventory = InventoryModel.new(24)
 	stash = InventoryModel.new(48)
-	prepared_inventory = InventoryModel.new(8)
-	_load_state()
+	prepared_inventory = InventoryModel.new(31)
+	select_world("Depot")
 
 func get_loadout() -> Dictionary:
 	return LOADOUTS[selected_loadout]
@@ -231,16 +125,15 @@ func complete_raid() -> void:
 		var item: Dictionary = raid_inventory.get_item(slot)
 		if item.is_empty():
 			continue
-		if stash.add_item(item) < 0:
-			push_warning("Stash is full; item lost during extraction: %s" % item.name)
+		store_item(item)
 	raid_inventory = InventoryModel.new(24)
 	save_state()
 
 func fail_raid() -> void:
 	for slot in range(20, raid_inventory.slots.size()):
 		var secure_item: Dictionary = raid_inventory.remove_item(slot)
-		if not secure_item.is_empty() and stash.add_item(secure_item) < 0:
-			push_warning("Stash is full; secured item could not be moved: %s" % secure_item.name)
+		if slot < 24 and not secure_item.is_empty():
+			store_item(secure_item)
 	raid_inventory = InventoryModel.new(24)
 	collected_items.clear()
 	save_state()
@@ -348,7 +241,7 @@ func turn_in_quest(quest_id: String) -> bool:
 		return false
 	completed_quests.append(quest_id)
 	money += int(quest.reward)
-	reputation[quest.trader] = float(reputation.get(quest.trader, 0.0)) + 0.15
+	reputation[quest.trader] = float(reputation.get(quest.trader, 0.0)) + 0.2
 	save_state()
 	return true
 
@@ -368,7 +261,10 @@ func buy_from_trader(trader_id: String, item_id: String) -> bool:
 	var price := trader_price(trader_id, item_id)
 	if price < 0 or money < price:
 		return false
-	var slot := stash.add_item(LootDatabase.make_item(item_id))
+	var item:=LootDatabase.make_item(item_id)
+	var slot:=preload("res://scripts/field_grid.gd").space(stash.slots,item,0,stash.slots.size())
+	if slot>=0:
+		stash.set_item(slot,item)
 	if slot < 0:
 		return false
 	money -= price
@@ -383,13 +279,24 @@ func sell_to_trader(trader_id: String, stash_slot: int) -> bool:
 	if trader.is_empty():
 		return false
 	var base_price := int(LootDatabase.ITEMS.get(item.id, {}).get("price", 0))
-	if base_price <= 0:
+	if base_price <= 0 or item.get("issued",false):
 		return false
-	var payout := maxi(1, int(float(base_price) * (0.45 + float(trader_loyalty(trader.name)) * 0.04)))
+	var payout := sale_value(trader_id,item)
 	stash.remove_item(stash_slot)
-	money += payout * int(item.get("quantity", 1))
+	money += payout
 	save_state()
 	return true
+
+func sale_value(trader_id:String,item:Dictionary) -> int:
+	if item.get("issued",false) or item.get("type","")=="quest":
+		return 0
+	var base:=float(LootDatabase.ITEMS[item.id].price)
+	var ratio:=.45+trader_loyalty(get_trader(trader_id).name)*.04
+	if (trader_id=="fixer" and item.type in ["barter","weapon_part"]) or (trader_id=="medic" and item.type=="medical") or (trader_id=="quartermaster" and item.type=="weapon"):
+		ratio+=.11
+	if item.type=="ammunition":
+		return int(base*ratio*Armory.count(item)/Armory.capacity(item.id))
+	return int(base*ratio)*int(item.quantity)
 
 func upgrade_station(station_id: String) -> bool:
 	if not STATIONS.has(station_id) or int(station_levels.get(station_id, 0)) >= 2:
@@ -403,7 +310,7 @@ func upgrade_station(station_id: String) -> bool:
 	return true
 
 func craft_item(station_id: String, item_id: String) -> bool:
-	if int(station_levels.get(station_id, 0)) < 1:
+	if station_id not in ["workbench","med_station"] or int(station_levels.get(station_id, 0)) < 1:
 		return false
 	var cost := 0
 	var ingredient := ""
@@ -422,11 +329,15 @@ func craft_item(station_id: String, item_id: String) -> bool:
 			return false
 	if money < cost:
 		return false
+	cost=roundi(cost*(.65 if station_levels[station_id]>=2 else 1.0))
 	var ingredient_slot := _find_stash_item(ingredient)
 	if ingredient_slot < 0 or stash.first_empty() < 0:
 		return false
-	stash.remove_item(ingredient_slot)
-	stash.add_item(LootDatabase.make_item(item_id))
+	if stash.slots[ingredient_slot].quantity>1:
+		stash.slots[ingredient_slot].quantity-=1
+	else:
+		stash.remove_item(ingredient_slot)
+	store_item(LootDatabase.make_item(item_id))
 	money -= cost
 	save_state()
 	return true
@@ -437,40 +348,200 @@ func _find_stash_item(item_id: String) -> int:
 			return slot
 	return -1
 
-func save_state() -> void:
-	var config := ConfigFile.new()
-	config.set_value("profile", "selected_loadout", selected_loadout)
-	config.set_value("profile", "accepted_quests", accepted_quests)
-	config.set_value("profile", "completed_quests", completed_quests)
-	config.set_value("profile", "money", money)
-	config.set_value("profile", "reputation", reputation)
-	config.set_value("profile", "station_levels", station_levels)
-	config.set_value("profile", "stash", stash.export_data())
-	config.set_value("profile", "prepared_inventory", prepared_inventory.export_data())
-	var error := config.save("user://warehouse_raid.cfg")
-	if error != OK:
-		push_error("Could not save player profile: %s" % error_string(error))
 
-func _load_state() -> void:
-	var config := ConfigFile.new()
-	var error := config.load("user://warehouse_raid.cfg")
-	if error == ERR_FILE_NOT_FOUND:
-		stash.add_item(LootDatabase.make_item("bandage", 2))
-		stash.add_item(LootDatabase.make_item("ammo_556", 2))
-		stash.add_item(LootDatabase.make_item("wire_spool"))
-		stash.add_item(LootDatabase.make_item("weapon_part"))
+func store_item(item: Dictionary):
+	preload("res://scripts/field_grid.gd").store(stash.slots,item)
+
+func profile() -> Dictionary:
+	return {"issue_version":1,"report":raid_report,"money":money,"reputation":reputation,"active":accepted_quests,"done":completed_quests,
+		"stash":stash.export_data(),"gear":prepared_inventory.export_data(),"kit":selected_loadout}.duplicate(true)
+
+func restore(data: Dictionary):
+	money = int(data.get("money",12000))
+	reputation = data.get("reputation",{})
+	accepted_quests.assign(data.get("active",[]))
+	completed_quests.assign(data.get("done",[]))
+	selected_loadout = data.get("kit","Rifleman")
+	stash = InventoryModel.new(48)
+	prepared_inventory = InventoryModel.new(31)
+	raid_inventory = InventoryModel.new(31)
+	raid_report=data.get("report",{})
+	stash.import_data(data.get("stash",[]))
+	prepared_inventory.import_data(data.get("gear",[]))
+	_repair_layout()
+	first_issue=int(data.get("issue_version",0))<1
+	if first_issue:
+		# Grant once, including profiles saved after a loss on the previous build.
+		if data.is_empty():
+			for id in ["wire_spool","weapon_part"]:
+				store_item(LootDatabase.make_item(id))
+		if Armory.select(prepared_inventory.slots,"",false)<0:
+			prepared_inventory.set_item(24,LootDatabase.make_item("Rifleman"))
+			selected_loadout="Rifleman"
+		for slot in [26,27,28,29]:
+			if prepared_inventory.get_item(slot).is_empty():
+				prepared_inventory.set_item(slot,LootDatabase.make_item(["helmet","plate","rig","pack"][slot-26]))
+		var primary:=Armory.select(prepared_inventory.slots,selected_loadout,false)
+		if primary>=0:
+			var gun:=prepared_inventory.get_item(primary)
+			issue_supply(Armory.specs[gun.id][0],2)
+		for id in ["bandage","medkit","tourniquet","splint","grenade"]:
+			issue_supply(id,1)
+		for id in ["Scout","Breacher","Rifleman","ammo_556","ammo_9","ammo_12","bandage","medkit","plate","helmet","pack","rig"]:
+			store_item(LootDatabase.make_item(id,3 if id.begins_with("ammo_") else 1))
+		prepare_kit(selected_loadout,false)
+
+func _repair_layout():
+	# Older builds stored one dictionary per item even when a footprint spanned cells.
+	for slots in [stash.slots,prepared_inventory.slots]:
+		var displaced:=[]
+		var limit:int=24 if slots.size()==31 else slots.size()
+		for index in limit:
+			var it:Dictionary=slots[index]
+			if it.is_empty():
+				continue
+			var width:int=4 if slots.size()==31 else 6
+			var shape:=Grid.footprint(it)
+			var end:int=limit
+			if width==4:
+				end=8 if index<8 else (20 if index<20 else 24)
+			var conflict:bool=index%width+shape.x>width or index+(shape.y-1)*width+shape.x>end
+			for earlier in index:
+				if slots[earlier].is_empty():
+					continue
+				var bounds:=Rect2i(Vector2i(earlier%width,earlier/width),Grid.footprint(slots[earlier]))
+				if bounds.intersects(Rect2i(Vector2i(index%width,index/width),shape)):
+					conflict=true
+					break
+			if conflict:
+				displaced.append([it,index>=20])
+				slots[index]={}
+		for pair in displaced:
+			var spot:=-1
+			if slots.size()==31:
+				spot=Grid.space(slots,pair[0],20 if pair[1] else 0,24 if pair[1] else 20)
+			if spot<0:
+				store_item(pair[0])
+			else:
+				slots[spot]=pair[0]
+
+func issue_supply(id:String,qty:int):
+	var it:=LootDatabase.make_item(id,qty)
+	var slot:=Grid.space(prepared_inventory.slots,it,0,20)
+	if not prepared_inventory.set_item(slot,it):
+		store_item(it)
+
+func pack_supply(id:String) -> bool:
+	var gear:=prepared_inventory.slots
+	for k in 20:
+		if gear[k].get("id","")==id:
+			return true
+	var i:=_find_stash_item(id)
+	if i<0:
+		return false
+	var item:=stash.get_item(i)
+	var slot:=Grid.space(gear,item,0,20)
+	if slot<0:
+		return false
+	gear[slot]=stash.remove_item(i)
+	return true
+
+# Search equipped slots first, then loose guns and stash. A dry gun must
+# never hide the last usable copy of that model.
+func _candidate(wanted:String,allow_dry:=false)->int:
+	var gear:=prepared_inventory.slots
+	var fallback:=-1
+	var order:=Armory.WEAPONS.duplicate()
+	order.append_array(range(24))
+	order.append_array(range(100,100+stash.slots.size()))
+	for index in order:
+		var it:Dictionary=gear[index] if index<100 else stash.slots[index-100]
+		if it.get("type","")!="weapon" or (wanted!="" and it.id!=wanted):
+			continue
+		if fallback<0:
+			fallback=index
+		var ammo:String=Armory.specs[it.id][0]
+		if Armory.count(it)>0 or Armory.ammo_slot(gear,it)>=0 or stash.contains(ammo):
+			return index
+	return fallback if allow_dry else -1
+
+func prepare_kit(wanted:String,persist:=true) -> String:
+	var gear:=prepared_inventory.slots
+	var equipped:=_candidate(wanted if wanted!="" else selected_loadout,wanted!="")
+	if wanted=="" and Armory.select(gear,selected_loadout)>=0:
+		equipped=Armory.select(gear,selected_loadout)
+	if equipped<0 and wanted=="":
+		equipped=_candidate("")
+	if equipped<0:
+		return "No usable weapon in storage. Request a recovery kit." if wanted=="" else "No weapon of that type in storage. Visit Hale."
+	if equipped not in Armory.WEAPONS:
+		var old:=gear[24]
+		if equipped>=100:
+			gear[24]=stash.remove_item(equipped-100)
+		else:
+			gear[24]=gear[equipped]
+			gear[equipped]={}
+		if not old.is_empty():
+			store_item(old)
+		equipped=24
+	var choice:String=gear[equipped].id
+	selected_loadout=choice
+	for i in [26,27,28,29]:
+		if gear[i].is_empty():
+			var slot:=_find_stash_item(["helmet","plate","rig","pack"][i-26])
+			if slot>=0:
+				gear[i]=stash.remove_item(slot)
+	var gun:=gear[equipped]
+	var caliber:String=Armory.specs[choice][0]
+	var ammo:=Armory.ammo_slot(gear,gun)
+	if ammo<0 and not pack_supply(caliber):
+		# A completely full backpack can still be topped up at the bench.
+		Armory.load_magazine(gun,stash.slots,_find_stash_item(caliber))
+	while Armory.load_magazine(gun,gear,Armory.ammo_slot(gear,gun)):
+		if Armory.count(gun)>=Armory.capacity(choice):
+			break
+	if Armory.reserve(gear,gun)==0:
+		pack_supply(caliber)
+	pack_supply("bandage")
+	pack_supply("medkit")
+	if persist:
 		save_state()
+	return "%s   /   %d loaded   ·   %d spare"%[gun.name,Armory.count(gun),Armory.reserve(gear,gun)]
+
+func recovery_available()->bool:
+	return _candidate("")<0
+
+func recover() -> String:
+	if not recovery_available():
+		return prepare_kit("")
+	for id in ["Scout","ammo_9","bandage"]:
+		var loan:=LootDatabase.make_item(id)
+		loan["issued"]=true
+		store_item(loan)
+	return prepare_kit("Scout")
+
+func select_world(id: String):
+	SaveManager.select(id)
+	station_levels = SaveManager.world.stations
+	restore(SaveManager.read_player("host"))
+	save_state()
+
+var editing_guest:=false
+
+func save_state():
+	if editing_guest or not multiplayer.is_server():
 		return
-	if error != OK:
-		push_warning("Could not load player profile: %s" % error_string(error))
-		return
-	selected_loadout = str(config.get_value("profile", "selected_loadout", selected_loadout))
-	if not LOADOUTS.has(selected_loadout):
-		selected_loadout = "Rifleman"
-	accepted_quests.assign(config.get_value("profile", "accepted_quests", []))
-	completed_quests.assign(config.get_value("profile", "completed_quests", []))
-	money = int(config.get_value("profile", "money", money))
-	reputation.merge(config.get_value("profile", "reputation", {}), true)
-	station_levels.merge(config.get_value("profile", "station_levels", {}), true)
-	stash.import_data(config.get_value("profile", "stash", []))
-	prepared_inventory.import_data(config.get_value("profile", "prepared_inventory", []))
+	SaveManager.write_player("host",profile())
+	SaveManager.save_world()
+
+func safe_contents(gear:Array)->Array:
+	var kept:=InventoryModel.new(31)
+	for i in range(20,24):
+		kept.set_item(i,gear[i])
+	return kept.export_data()
+
+func deploy():
+	raid_inventory = prepared_inventory
+	prepared_inventory = InventoryModel.new(31)
+	prepared_inventory.import_data(safe_contents(raid_inventory.slots))
+	save_state()

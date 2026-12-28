@@ -1,0 +1,171 @@
+extends RefCounted
+
+# Reaction delay, maximum burst, pause between volleys, cone half angle.
+const STYLE={
+	"Scav":[.79,2,.92,.16],"PMC":[.5,3,.6,.078],"Raider":[.45,4,.63,.089],
+	"Guard":[.48,3,.62,.086],"Boss":[.39,4,.52,.064]
+}
+
+static func investigate(a,noise:Vector3,strength:float):
+	if a.state not in ["PATROL","SEARCH","INVESTIGATE","SUSPICIOUS"]:
+		return
+	if a.state=="SEARCH" and a.timer>3 and strength<.5:
+		return
+	var error:float=(1.0-strength)*1.7
+	a.memory=Vector3(noise.x+randf_range(-error,error),0,noise.z+randf_range(-error,error))
+	if a.state!="SUSPICIOUS" and a.state!="INVESTIGATE":
+		a.state="SUSPICIOUS"
+		a.timer=randf_range(.27,.58)
+		a.next_path=0
+
+static func volley(world,a,aim:Vector3,profile:Array):
+	if a.cooldown>0 or a.busy>0 or a.stagger>0 or a.volley_delay>0:
+		return
+	var line:Vector3=aim+Vector3.UP*1.25-a.eye()
+	if -a.basis.z.dot(line.normalized())<.986:
+		return
+	var ignore:Array[RID]=[a.get_rid()]
+	var first:Dictionary=world.ray(a.eye(),a.eye()+line,2,ignore)
+	if not first.is_empty() and first.collider.peer<0:
+		return
+	if a.burst==0:
+		a.burst=randi_range(1 if a.role=="Scav" else 2,profile[1])
+	a.flags=64
+	a.burst-=1
+	if a.burst==0:
+		a.volley_delay=profile[2]*randf_range(.77,1.34)+a.suppression*.36
+
+static func update(world,a,dt:float):
+	var scav:bool=a.role=="Scav"
+	var profile:Array=STYLE[a.role]
+	a.volley_delay=maxf(0,a.volley_delay-dt)
+	var target=null
+	var best:=11.5 if scav else 14.0
+	a.timer-=dt
+	a.next_path-=dt
+	a.flags=0
+	a.fatigue=maxf(0,a.fatigue-dt)
+	a.velocity=Vector3.ZERO
+	for p in world.actors.values():
+		if p.peer<1 or not p.active:
+			continue
+		var delta:Vector3=p.eye()-a.eye()
+		var d:=delta.length()
+		if d>=best or not world.clear(a.eye(),p.eye()):
+			continue
+		var dot:float=-a.basis.z.dot(delta.normalized())
+		if not world.power and not p.lamp and not a.lamp and d>4.5:
+			continue
+		if dot>.38 or d<1.6:
+			best=d
+			target=p
+		elif (dot>-.5 or p.lamp) and a.state=="PATROL":
+			a.state="SUSPICIOUS"
+			a.memory=p.position+Vector3(randf_range(-1,1),0,randf_range(-1,1))
+			a.timer=.65
+	if target and a.state!="RETREAT":
+		a.memory=target.position
+		if a.role=="Boss" or a.role=="Guard":
+			for ally in world.actors.values():
+				if ally!=a and ally.role in ["Guard","Boss"] and ally.state=="PATROL" and ally.position.distance_to(a.position)<16:
+					ally.state="SUSPICIOUS"
+					ally.timer=.3
+					ally.memory=a.memory+a.basis.x*(1.8 if ally.peer%2==0 else -1.8)
+		var light:=1.6 if target.lamp else (1.0 if world.power else .53)
+		a.detection+=dt*light*(.55 if target.sneaking else 1.0)/((1+best*.065)*profile[0])
+		if a.state not in ["COMBAT","ALERT"]:
+			a.state="ALERT"
+			a.timer=profile[0]*.69
+		if a.timer<=0 and a.detection>=1 and a.state=="ALERT":
+			a.state="COMBAT"
+			world.sound(a.position,"gear/concrete/"+a.role,4,a.peer)
+			a.timer=0
+			a.volley_delay=maxf(.12,a.volley_delay)
+	elif a.state=="COMBAT":
+		a.state="SEARCH"
+		a.timer=5
+		a.burst=0
+		a.detection=.65
+	elif a.state=="ALERT":
+		a.state="SUSPICIOUS"
+		a.timer=.52
+		a.burst=0
+	else:
+		a.detection=move_toward(a.detection,0,dt*.47)
+	if a.state!="COMBAT":
+		a.lean=0
+	if scav and a.limbs.min()<35 and a.state=="COMBAT" and a.fatigue<=0:
+		a.fatigue=12
+		a.state="RETREAT"
+		a.timer=4
+		a.destination=a.position+(a.position-a.memory).normalized()*6
+	a.lamp=(not scav and a.state=="COMBAT") or (a.state=="PATROL" and sin(Time.get_ticks_msec()*.001+a.peer)>.73)
+	a.laser=not scav and a.state=="COMBAT"
+	match a.state:
+		"PATROL":
+			if a.timer<=0:
+				a.destination=Vector3(randf_range(-19,19),0,randf_range(-14,23))
+				a.timer=randf_range(6,14)
+			if a.destination.distance_to(a.position)<.8:
+				a.rotate_y(dt*.72)
+			else:
+				walk(world,a,a.destination,1.35,dt)
+		"SUSPICIOUS":
+			face(a,a.memory,dt)
+			if a.timer<=0:
+				a.state="INVESTIGATE"
+				a.timer=6
+		"ALERT": face(a,a.memory,dt)
+		"COMBAT":
+			if a.timer<=0:
+				a.timer=randf_range(2,4)
+				a.destination=a.position
+				var side:Vector3=a.basis.x*(1 if a.peer%2==0 else -1)
+				for k in [3,-3,5,-5]:
+					var point:Vector3=a.position+side*k
+					if world.clear(a.eye(),point+Vector3.UP) and not world.clear(point+Vector3.UP,a.memory+Vector3.UP):
+						a.destination=point
+						break
+				if not scav and a.destination==a.position:
+					a.destination=a.position.lerp(a.memory,.22)+side*2
+			if a.timer>1.3 and (a.role!="Guard" or (int(world.tick)/120)%2==(absi(a.peer)/2)%2):
+				walk(world,a,a.destination,2.1,dt,false)
+			face(a,a.memory,dt)
+			var lean:float=.4 if a.peer%2==0 else -.4
+			var origin:Vector3=a.position+Vector3.UP*1.25
+			a.lean=lean if not scav and world.clear(origin,origin+a.basis.x*lean) else 0
+			if target and world.clear(a.eye(),target.eye()):
+				volley(world,a,a.memory,profile)
+		"SEARCH","INVESTIGATE","RETREAT":
+			a.lean=0
+			if a.state=="SEARCH" and a.timer>4:
+				face(a,a.memory,dt)
+				if not scav and a.timer>4.68 and a.suppression<.5:
+					volley(world,a,a.memory,profile)
+			else:
+				walk(world,a,a.destination if a.state=="RETREAT" else a.memory,2.7 if a.state=="RETREAT" else 1.7,dt)
+			if a.timer<=0:
+				a.state="PATROL"
+
+static func face(a,p:Vector3,dt):
+	var offset:Vector3=p-a.position
+	if offset.length_squared()<.001:
+		return
+	a.rotation.y=rotate_toward(a.rotation.y,atan2(-offset.x,-offset.z),dt*3.4)
+
+static func walk(world,a,goal:Vector3,speed:float,dt:float,turn:=true):
+	if a.next_path<=0:
+		a.next_path=.36
+		var start:=Vector2i(roundi(a.position.x*2),roundi(a.position.z*2))
+		var end:=Vector2i(clampi(roundi(goal.x*2),-40,40),clampi(roundi(goal.z*2),-30,50))
+		if world.grid.is_in_boundsv(start):
+			a.route=world.grid.get_point_path(start,end,true)
+	while not a.route.is_empty():
+		var p:=Vector3(a.route[0].x,0,a.route[0].y)
+		if a.position.distance_to(p)<.38:
+			a.route.remove_at(0)
+			continue
+		a.velocity=(p-a.position).normalized()*speed
+		if turn:
+			face(a,p,dt)
+		break

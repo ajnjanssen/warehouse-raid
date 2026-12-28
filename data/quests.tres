@@ -1,0 +1,50 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://data/catalog.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+entries = [
+	{
+		"id": "manifest",
+		"name": "Missing Manifest",
+		"trader": "Quartermaster Hale",
+		"description": "Recover the dispatch manifest in the northeast offices.",
+		"item_name": "Dispatch Manifest",
+		"item_id": "quest_manifest",
+		"reward": 4500,
+	},
+	{
+		"id": "medical_case",
+		"name": "Cold Storage",
+		"trader": "Medic Varga",
+		"description": "Find the sealed medical case in the northwest storage wing.",
+		"item_name": "Sealed Medical Case",
+		"item_id": "quest_medical_case",
+		"reward": 5200,
+	},
+	{
+		"id": "tool_crate",
+		"name": "Cut the Supply Line",
+		"trader": "Quartermaster Hale",
+		"description": "Locate the marked tool crate by the center or east freight pallets.",
+		"item_name": "Marked Tool Crate",
+		"item_id": "quest_tool_crate",
+		"reward": 3800,
+	},
+	{
+		"id":"relay", "name":"Dead Air", "trader":"Fixer Rook",
+		"description":"Find the encrypted radio along the south perimeter, beyond the loading bays.",
+		"item_name":"Encrypted radio", "item_id":"quest_relay", "reward":4100,
+	},
+	{
+		"id":"ledger", "name":"Off the Books", "trader":"Fixer Rook",
+		"description":"Bring back the ledger from the southeast dispatch area.",
+		"item_name":"Smuggler's ledger", "item_id":"quest_ledger", "reward":3700,
+	},
+	{
+		"id":"sutures", "name":"Last Stitch", "trader":"Medic Varga",
+		"description":"Recover the sterile supplies near the central aisle.",
+		"item_name":"Sterile supplies", "item_id":"quest_sutures", "reward":3300,
+	},
+]

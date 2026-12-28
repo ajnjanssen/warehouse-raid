@@ -1,0 +1,32 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://data/catalog.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+records = {
+	"tourniquet": {"name":"Tourniquet","type":"medical","weight":0.1,"price":550},
+	"grenade": {"name":"Fragmentation","type":"ordnance","weight":0.45,"price":750},
+	"helmet": {"name":"Steel helmet","type":"helmet","weight":1.3,"price":900},
+	"plate": {"name":"Plate carrier","type":"armor","weight":4.3,"price":1200},
+	"rig": {"name":"Chest rig","type":"rig","weight":0.7,"price":350},
+	"pack": {"name":"Field pack","type":"pack","weight":1.1,"price":450},
+	"Rifleman": {"name":"5.56 carbine","type":"weapon","weight":3.4,"price":1650},
+	"Scout": {"name":"9mm carbine","type":"weapon","weight":2.4,"price":1100},
+	"Breacher": {"name":"12ga shotgun","type":"weapon","weight":3.8,"price":1400},
+	"ammo_9": {"name":"9mm magazine","type":"ammunition","weight":0.3,"price":120},
+	"ammo_12": {"name":"12ga shells","type":"ammunition","weight":0.7,"price":220},
+	"ammo_556": {"name": "5.56x45 ammunition", "type": "ammunition", "weight": 0.4, "price": 160},
+	"bandage": {"name": "Field bandage", "type": "medical", "weight": 0.2, "price": 480},
+	"medkit": {"name": "Trauma kit", "type": "medical", "weight": 0.8, "price": 1450},
+	"splint": {"name": "Aluminum splint", "type": "medical", "weight": 0.4, "price": 620},
+	"wire_spool": {"name": "Copper wire spool", "type": "barter", "weight": 1.1, "price": 780},
+	"radio": {"name": "Field radio", "type": "barter", "weight": 1.6, "price": 2200},
+	"weapon_part": {"name": "Rifle bolt assembly", "type": "weapon_part", "weight": 0.7, "price": 1900},
+	"quest_manifest": {"name": "Dispatch Manifest", "type": "quest", "weight": 0.1, "price": 0},
+	"quest_medical_case": {"name": "Sealed Medical Case", "type": "quest", "weight": 1.2, "price": 0},
+	"quest_tool_crate": {"name": "Marked Tool Crate", "type": "quest", "weight": 2.0, "price": 0},
+	"quest_relay":{"name":"Encrypted radio","type":"quest","weight":1.6,"price":0},
+	"quest_ledger":{"name":"Smuggler's ledger","type":"quest","weight":0.2,"price":0},
+	"quest_sutures":{"name":"Sterile supplies","type":"quest","weight":0.45,"price":0},
+}

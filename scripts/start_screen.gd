@@ -1,21 +1,48 @@
 extends Control
 
-const RAID_SCENE := "res://scenes/raid.tscn"
+const RAID_SCENE := "res://scenes/raid_3d.tscn"
 const TEXT_COLOR := Color("d0cbbb")
 const MUTED_COLOR := Color("8c9088")
 const ACCENT_COLOR := Color("b18448")
-const PortraitScript = preload("res://scripts/ui/trader_portrait.gd")
+const FieldArt=preload("res://scripts/ui/field_art.gd")
 
 var page_root: VBoxContainer
 var money_label: Label
 var message_label: Label
 var selected_trader_id := "quartermaster"
-var trader_topic := "talk"
+var trader_topic := "trade"
 var dialogue_response := ""
 
+var equipment := preload("res://scripts/field_grid.gd").new()
+var location := OptionButton.new()
+var mode:=OptionButton.new()
+var deploy:=Button.new()
+var supply:=Button.new()
+var trade_scroll:=0
+var current_page:=""
+const Armory=preload("res://scripts/armory.gd")
+const Grid=preload("res://scripts/field_grid.gd")
+
 func _ready() -> void:
+	add_child(equipment)
+	equipment.setup(self,true)
+	NetworkManager.notice.connect(_notice)
+	theme=FieldArt.skin()
 	_build_shell()
 	_show_character()
+	if "--traders" in OS.get_cmdline_user_args():
+		_show_traders()
+	elif "--map" in OS.get_cmdline_user_args():
+		_show_contracts()
+	elif "--equipment" in OS.get_cmdline_user_args():
+		_equip()
+	if not NetworkManager.last_practice.is_empty():
+		message_label.text=NetworkManager.last_practice
+		NetworkManager.last_practice=""
+	elif not GameManager.raid_report.is_empty():
+		_show_report()
+	elif GameManager.first_issue:
+		message_label.text="Field kit issued. Spare weapons and ammunition are in your stash."
 
 func _build_shell() -> void:
 	var background := ColorRect.new()
@@ -38,8 +65,9 @@ func _build_shell() -> void:
 	var header := HBoxContainer.new()
 	layout.add_child(header)
 	var title := Label.new()
-	title.text = "WAREHOUSE RAID"
-	title.add_theme_font_size_override("font_size", 30)
+	title.text = "WAREHOUSE   /   RAID"
+	title.add_theme_font_size_override("font_size", 26)
+	title.modulate=Color("f7c37a")
 	title.add_theme_color_override("font_color", TEXT_COLOR)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
@@ -56,18 +84,39 @@ func _build_shell() -> void:
 
 	var navigation := VBoxContainer.new()
 	navigation.custom_minimum_size = Vector2(205, 0)
-	navigation.add_theme_constant_override("separation", 8)
+	navigation.add_theme_constant_override("separation", 7)
 	body.add_child(navigation)
-	navigation.add_child(_section_label("OPERATIONS"))
-	_add_navigation(navigation, "CHARACTER / GEAR", _show_character)
-	_add_navigation(navigation, "HIDEOUT", _show_hideout)
-	_add_navigation(navigation, "TRADERS", _show_traders)
-	_add_navigation(navigation, "CONTRACTS", _show_contracts)
-	var hint := Label.new()
-	hint.text = "Select a field kit, prepare supplies, and choose a contract before deploying."
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.add_theme_color_override("font_color", MUTED_COLOR)
+	navigation.add_child(_section_label("01   /   PREPARE"))
+	_add_navigation(navigation,"Character",_show_character)
+	_add_navigation(navigation,"Stash & equipment",_equip)
+	_add_navigation(navigation,"Traders",_show_traders)
+	_add_navigation(navigation,"Map & contracts",_show_contracts)
+	_add_navigation(navigation,"Hideout",_show_hideout)
+	_add_navigation(navigation,"Field guide",_guide)
+	navigation.add_child(HSeparator.new())
+	navigation.add_child(_section_label("02   /   DEPLOY"))
+	_add_navigation(navigation,"World & co-op",_session)
+	location.add_item("East exit   /   NE")
+	location.add_item("West exit   /   NW")
+	location.custom_minimum_size.y=34
+	navigation.add_child(location)
+	location.item_selected.connect(func(_i):
+		if current_page=="contracts":
+			_show_contracts())
+	mode.add_item("Live raid")
+	mode.add_item("Practice   /   with AI")
+	mode.add_item("Practice   /   no AI")
+	mode.custom_minimum_size.y=34
+	mode.tooltip_text="Solo practice keeps your loadout intact. No loot or progress is saved."
+	mode.item_selected.connect(_mode_changed)
+	navigation.add_child(mode)
+	var hint:=_body_label("North exit. Stand at the green light for 4s.")
+	hint.custom_minimum_size.x=185
+	hint.modulate=Color("abb2a0")
 	navigation.add_child(hint)
+	supply.custom_minimum_size.y=40
+	supply.pressed.connect(_supply)
+	navigation.add_child(supply)
 
 	var panel := PanelContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -89,10 +138,12 @@ func _build_shell() -> void:
 	message_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	message_label.add_theme_color_override("font_color", MUTED_COLOR)
 	footer.add_child(message_label)
-	var deploy := Button.new()
+	message_label.clip_text=true
+	message_label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	message_label.add_theme_color_override("font_color",Color("d8c49c"))
 	deploy.text = "DEPLOY TO WAREHOUSE"
 	deploy.custom_minimum_size = Vector2(250, 48)
-	deploy.add_theme_color_override("font_color", Color("f0e5d0"))
+	deploy.add_theme_color_override("font_color", Color("141510"))
 	deploy.add_theme_stylebox_override("normal", _button_style(ACCENT_COLOR))
 	deploy.pressed.connect(_deploy)
 	footer.add_child(deploy)
@@ -100,68 +151,220 @@ func _build_shell() -> void:
 func _add_navigation(parent: VBoxContainer, title: String, action: Callable) -> void:
 	var button := Button.new()
 	button.text = title
-	button.custom_minimum_size = Vector2(190, 42)
+	button.custom_minimum_size = Vector2(190, 35)
+	button.alignment=HORIZONTAL_ALIGNMENT_LEFT
+	button.add_theme_font_size_override("font_size",16)
 	button.pressed.connect(action)
 	parent.add_child(button)
 
 func _clear_page() -> void:
+	current_page=""
 	for child in page_root.get_children():
+		page_root.remove_child(child)
 		child.queue_free()
+	_refresh_deploy()
+
+func _mode_changed(_index:int):
+	_refresh_deploy()
+	message_label.text="Solo practice. You keep your gear and leave all loot behind." if mode.selected else "Live raid. Only secured items survive death."
+
+func _refresh_deploy():
+	mode.disabled=not multiplayer.multiplayer_peer is OfflineMultiplayerPeer
+	if mode.disabled:
+		mode.select(0)
+	var ready:=Armory.select(GameManager.prepared_inventory.slots,GameManager.selected_loadout)>=0
+	deploy.text=("DEPLOY TO WAREHOUSE" if multiplayer.is_server() else "READY UP") if ready else "PREPARE LOADOUT"
+	if mode.selected and ready:
+		deploy.text="START PRACTICE"
+	supply.text="REQUEST RECOVERY KIT" if GameManager.recovery_available() else "QUICK OUTFIT"
+	supply.tooltip_text="Equip a usable weapon, armor, matching ammunition and medical supplies from storage."
+
+func _supply():
+	if GameManager.recovery_available():
+		NetworkManager.mirror("recover")
+		message_label.text=GameManager.recover()
+	else:
+		NetworkManager.mirror("prepare")
+		message_label.text=GameManager.prepare_kit("")
+	_show_character()
+
+func _choose_weapon(id:String):
+	NetworkManager.mirror("prepare",id)
+	message_label.text=GameManager.prepare_kit(id)
+	_show_character()
 
 func _show_character() -> void:
 	_clear_page()
-	page_root.add_child(_section_label("CHARACTER  /  FIELD EQUIPMENT"))
-	var loadout_row := HBoxContainer.new()
-	page_root.add_child(loadout_row)
-	var loadout_label := _body_label()
-	loadout_label.text = "Starting kit"
-	loadout_label.custom_minimum_size.x = 150
-	loadout_row.add_child(loadout_label)
-	var picker := OptionButton.new()
-	for loadout_name in GameManager.LOADOUTS.keys():
-		picker.add_item(loadout_name)
-	picker.select(GameManager.LOADOUTS.keys().find(GameManager.selected_loadout))
-	picker.item_selected.connect(_on_loadout_selected)
-	loadout_row.add_child(picker)
+	current_page="character"
+	var layout:=HBoxContainer.new()
+	layout.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	layout.add_theme_constant_override("separation",20)
+	page_root.add_child(layout)
+	var cover:=TextureRect.new()
+	cover.texture=load("res://assets/cover.png")
+	cover.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	cover.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	cover.custom_minimum_size.x=clampf(get_viewport_rect().size.x*.232,215,390)
+	layout.add_child(cover)
+	var stack:=VBoxContainer.new()
+	stack.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	stack.add_theme_constant_override("separation",8)
+	layout.add_child(stack)
+	var gear:=GameManager.prepared_inventory.slots
+	var active:=Armory.select(gear,GameManager.selected_loadout)
+	var head:=HBoxContainer.new()
+	stack.add_child(head)
+	var title:=_section_label("FIELD KIT    /    %.1f kg"%GameManager.prepared_inventory.total_weight())
+	title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var edit:=Button.new()
+	edit.text="EDIT GEAR   ›"
+	edit.custom_minimum_size.y=30
+	edit.pressed.connect(_equip)
+	head.add_child(edit)
+	var weapons:=HBoxContainer.new()
+	stack.add_child(weapons)
+	for key in ["Rifleman","Scout","Breacher"]:
+		var id:String=key
+		var carried:=Armory.select(gear,id,false)
+		var held:bool=carried>=0 and gear[carried].id==id
+		var ready:bool=held and active==carried
+		var weapon:=Button.new()
+		weapon.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		weapon.custom_minimum_size=Vector2(112,86)
+		var item:=LootDatabase.make_item(id)
+		weapon.text=item.name
+		weapon.add_theme_font_size_override("font_size",13)
+		FieldArt.decorate(weapon,item,61)
+		weapon.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		weapon.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
+		weapon.tooltip_text="Equip %s and pack matching ammunition"%item.name
+		if ready:
+			weapon.add_theme_stylebox_override("normal",_button_style(Color("514128")))
+			weapon.add_theme_color_override("font_color",Color("ffe0a2"))
+		elif not held and not GameManager.stash.contains(id) and not GameManager.prepared_inventory.contains(id):
+			weapon.disabled=true
+			weapon.tooltip_text="Buy from Quartermaster Hale"
+		weapon.pressed.connect(_choose_weapon.bind(id))
+		weapons.add_child(weapon)
+	var summary:=_body_label()
+	if active<0:
+		summary.text="No ready weapon. Use "+supply.text.to_lower()+" before deploying."
+		summary.modulate=Color("ffb690")
+	else:
+		var w:=gear[active]
+		summary.text="%s   /   %d loaded   ·   %d spare   ·   %s"%[w.name,Armory.count(w),Armory.reserve(gear,w),Armory.AMMO_NAMES[Armory.specs[w.id][0]]]
+	stack.add_child(summary)
+	var outfit:=HBoxContainer.new()
+	stack.add_child(outfit)
+	for i in [26,27,28,29]:
+		var tile:=_tile(gear[i],52)
+		tile.text=Grid.SLOTS[i-24]
+		tile.icon_alignment=HORIZONTAL_ALIGNMENT_LEFT
+		tile.add_theme_font_size_override("font_size",12)
+		outfit.add_child(tile)
+	stack.add_child(_section_label("ON PERSON"))
+	var supplies:=HBoxContainer.new()
+	stack.add_child(supplies)
+	var packed:=0
+	for item in gear.slice(0,24):
+		if not item.is_empty():
+			packed+=1
+			if packed<=7:
+				supplies.add_child(_tile(item,52))
+	if packed==0:
+		supplies.add_child(_body_label("No supplies packed"))
+	elif packed>7:
+		var more:=Button.new()
+		more.text="+%d"%(packed-7)
+		more.pressed.connect(_equip)
+		supplies.add_child(more)
+	stack.add_child(_section_label("STASH    /    RESERVES"))
+	var scroll:=ScrollContainer.new()
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	stack.add_child(scroll)
+	var stash:=GridContainer.new()
+	stash.columns=6
+	stash.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	scroll.add_child(stash)
+	for category in ["weapon","ammunition","medical","armor","helmet","pack","rig","ordnance","quest","weapon_part","barter"]:
+		for item in GameManager.stash.slots:
+			if item.get("type","")==category:
+				var entry:=_tile(item,64)
+				if category=="weapon":
+					entry.pressed.disconnect(_equip)
+					entry.pressed.connect(_choose_weapon.bind(item.id))
+					entry.tooltip_text+="\nClick to equip and pack ammunition"
+				stash.add_child(entry)
+	if stash.get_child_count()==0:
+		stash.add_child(_section_label("EMPTY"))
 
-	var kit: Dictionary = GameManager.get_loadout()
-	var equipped := _body_label()
-	equipped.text = "WEAPON SLOT  %s\nARMOR SLOT  %s\nRIG  %s  /  8 slots\nBACKPACK  Canvas field pack  /  12 slots\nSECURED CONTAINER  4 slots\nMEDICAL  %s" % [
-		kit.weapon, kit.armor, kit.rig, kit.medical,
-	]
-	page_root.add_child(equipped)
-	var prepared_names := PackedStringArray()
-	for item in GameManager.prepared_inventory.slots:
-		if not item.is_empty():
-			prepared_names.append("%s x%d" % [item.name, item.quantity])
-	page_root.add_child(_body_label("PACKED FOR NEXT RAID: %s" % (
-		", ".join(prepared_names) if not prepared_names.is_empty() else "none"
-	)))
-	page_root.add_child(_section_label("STASH  /  %d SLOTS" % GameManager.stash.slots.size()))
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	page_root.add_child(scroll)
-	var stash_grid := GridContainer.new()
-	stash_grid.columns = 6
-	stash_grid.add_theme_constant_override("h_separation", 5)
-	stash_grid.add_theme_constant_override("v_separation", 5)
-	scroll.add_child(stash_grid)
-	for slot in GameManager.stash.slots.size():
-		var item: Dictionary = GameManager.stash.get_item(slot)
-		var cell := Button.new()
-		cell.custom_minimum_size = Vector2(108, 40)
-		cell.text = "%s  x%d" % [item.name, item.quantity] if not item.is_empty() else "—"
-		cell.tooltip_text = "Stash slot %d" % (slot + 1)
-		cell.disabled = item.is_empty()
-		if not item.is_empty():
-			cell.tooltip_text = "Click to pack %s into your next raid." % item.name
-			cell.pressed.connect(_pack_item.bind(slot))
-		stash_grid.add_child(cell)
-	var secured_items := PackedStringArray()
-	for quest in GameManager.get_quests():
-		if GameManager.stash.contains(quest.item_id):
-			secured_items.append(quest.item_name)
-	page_root.add_child(_body_label("SECURED: %s" % (", ".join(secured_items) if not secured_items.is_empty() else "empty")))
+func _tile(item:Dictionary,side:int)->Button:
+	var tile:=Button.new()
+	tile.custom_minimum_size=Vector2(side,side)
+	tile.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if not item.is_empty():
+		tile.text=str(Armory.count(item)) if item.type=="ammunition" else ("×%s"%int(item.quantity) if item.quantity>1 else "")
+		FieldArt.decorate(tile,item,side-8)
+		tile.tooltip_text=Armory.description(item)
+	tile.pressed.connect(_equip)
+	return tile
+
+func _session():
+	_clear_page()
+	page_root.add_child(_section_label("LOCAL WORLD    /    "+SaveManager.folder.trim_suffix("/").get_file()))
+	var world:=LineEdit.new()
+	world.placeholder_text="World name"
+	world.text=SaveManager.folder.trim_suffix("/").get_file()
+	page_root.add_child(world)
+	var load_button:=Button.new()
+	load_button.text="LOAD OR CREATE WORLD"
+	load_button.custom_minimum_size.y=38
+	load_button.pressed.connect(func():
+		if multiplayer.multiplayer_peer is OfflineMultiplayerPeer and world.text.is_valid_identifier():
+			GameManager.select_world(world.text)
+			_update_money()
+			message_label.text="Selected "+world.text
+			_show_character()
+		else:
+			message_label.text="Disconnect first and enter a name without spaces.")
+	page_root.add_child(load_button)
+	page_root.add_child(_section_label("CO-OP    /    UDP 27840"))
+	page_root.add_child(_body_label("Host a world or join with its IP address. The guest readies up before the host deploys."))
+	var ip:=LineEdit.new()
+	ip.placeholder_text="Host IP address"
+	page_root.add_child(ip)
+	var row:=HBoxContainer.new()
+	page_root.add_child(row)
+	for action in ["HOST","JOIN","DISCONNECT"]:
+		var b:=Button.new()
+		b.text=action
+		b.custom_minimum_size=Vector2(150,40)
+		b.pressed.connect(func():
+			if action=="DISCONNECT":
+				NetworkManager.leave()
+			elif action=="HOST":
+				NetworkManager.connect_world("")
+			elif not ip.text.strip_edges().is_empty():
+				NetworkManager.connect_world(ip.text.strip_edges()))
+		row.add_child(b)
+
+func _guide():
+	_clear_page()
+	page_root.add_child(_section_label("FIELD GUIDE   /   WAREHOUSE"))
+	for line in [
+		"01    PREPARE    •    Select a weapon to pack it and its ammunition. Quick Outfit also packs protection and medical supplies. Get contracts from Traders.",
+		"02    MOVE    •    You enter in the southwest. North is up. WASD moves, Shift sprints, Ctrl or C crouches, Q / E leans. Hold right mouse to aim.",
+		"03    ENGAGE    •    Left mouse fires. B changes fire mode. R reloads, Shift + R discards the old load, Alt + R checks it. T toggles the light. L toggles the laser. G throws a grenade.",
+		"04    SEARCH    •    F operates doors and searches nearby loot. Space breaches. Tab opens gear, health and tasks. Time keeps moving. Double-click loot or Ctrl + click to transfer.",
+		"05    TREAT    •    Drag supplies to a limb or use 4–9. Bandages stop light bleeding, tourniquets stop heavy bleeding and splints treat fractures. A trauma kit restores health.",
+		"06    LEAVE    •    Find the green beacon at the selected northern exit. Stand still for four seconds. Only the secure row survives death."]:
+		page_root.add_child(_body_label(line))
+
+func _show_report():
+	var r:=GameManager.raid_report
+	message_label.text="%s     /     %d kills     ·     %d shots     ·     %d items secured"%[r.result,r.kills,r.shots,r.secured]
 
 func _show_hideout() -> void:
 	_clear_page()
@@ -180,73 +383,74 @@ func _show_hideout() -> void:
 		var upgrade := Button.new()
 		upgrade.text = "UPGRADE  %d" % (int(station.upgrade_cost) * (int(GameManager.station_levels[station_id]) + 1))
 		upgrade.disabled = int(GameManager.station_levels[station_id]) >= 2
+		if upgrade.disabled:
+			upgrade.text="MAX LEVEL"
 		upgrade.pressed.connect(_upgrade_station.bind(station_id))
 		row.add_child(upgrade)
 		if station_id == "workbench":
 			var craft_ammo := Button.new()
 			craft_ammo.text = "CRAFT AMMO"
+			craft_ammo.tooltip_text="1 rifle bolt + %d roubles for 30 rounds of 5.56"%(260 if GameManager.station_levels[station_id]>=2 else 400)
 			craft_ammo.disabled = int(GameManager.station_levels[station_id]) < 1
 			craft_ammo.pressed.connect(_craft.bind(station_id, "ammo_556"))
 			row.add_child(craft_ammo)
 		elif station_id == "med_station":
 			var craft_med := Button.new()
 			craft_med.text = "CRAFT TRAUMA KIT"
+			craft_med.tooltip_text="1 bandage + %d roubles for a trauma kit"%(423 if GameManager.station_levels[station_id]>=2 else 650)
 			craft_med.disabled = int(GameManager.station_levels[station_id]) < 1
 			craft_med.pressed.connect(_craft.bind(station_id, "medkit"))
 			row.add_child(craft_med)
 
 func _show_traders() -> void:
 	_clear_page()
-	var trader: Dictionary = GameManager.get_trader(selected_trader_id)
-	if trader.is_empty():
-		selected_trader_id = "quartermaster"
-		trader = GameManager.get_trader(selected_trader_id)
-	page_root.add_child(_section_label("TRADER NETWORK"))
-	var selector := OptionButton.new()
+	current_page="traders"
+	var trader:=GameManager.get_trader(selected_trader_id)
+	var roster:=HBoxContainer.new()
+	roster.add_theme_constant_override("separation",10)
+	page_root.add_child(roster)
 	for entry in GameManager.get_traders():
-		selector.add_item(entry.name)
-		selector.set_item_metadata(selector.item_count - 1, entry.id)
-	for index in selector.item_count:
-		if selector.get_item_metadata(index) == selected_trader_id:
-			selector.select(index)
-	selector.item_selected.connect(_on_trader_selected.bind(selector))
-	page_root.add_child(selector)
-
-	var profile_row := HBoxContainer.new()
-	profile_row.add_theme_constant_override("separation", 16)
-	page_root.add_child(profile_row)
-	var portrait := Control.new()
-	portrait.set_script(PortraitScript)
-	portrait.trader_id = selected_trader_id
-	portrait.custom_minimum_size = Vector2(100, 120)
-	profile_row.add_child(portrait)
-	var details := VBoxContainer.new()
-	profile_row.add_child(details)
-	details.add_child(_body_label(trader.name))
-	details.add_child(_body_label(trader.role))
-	details.add_child(_body_label("LOYALTY LEVEL %d   /   REP %.2f" % [
-		GameManager.trader_loyalty(trader.name), float(GameManager.reputation.get(trader.name, 0.0)),
-	]))
-
-	var topics := HBoxContainer.new()
-	for topic in ["talk", "work", "trade", "turn_in"]:
-		var topic_button := Button.new()
-		topic_button.text = topic.replace("_", " ").to_upper()
-		topic_button.pressed.connect(_select_topic.bind(topic))
-		topics.add_child(topic_button)
-	page_root.add_child(topics)
-	var divider := HSeparator.new()
-	page_root.add_child(divider)
+		var b:=Button.new()
+		b.text=entry.name+"\nLoyalty %d   ·   Rep %.2f"%[GameManager.trader_loyalty(entry.name),GameManager.reputation.get(entry.name,0)]
+		b.alignment=HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size=Vector2(210,86)
+		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		b.icon=FieldArt.icon(entry.id)
+		b.expand_icon=true
+		b.icon_alignment=HORIZONTAL_ALIGNMENT_LEFT
+		b.add_theme_constant_override("icon_max_width",74)
+		b.add_theme_constant_override("h_separation",12)
+		b.tooltip_text=entry.role
+		if entry.id==selected_trader_id:
+			b.add_theme_stylebox_override("normal",_button_style(Color("514128")))
+			b.add_theme_color_override("font_color",Color("ffe1ad"))
+		b.pressed.connect(_pick_trader.bind(entry.id))
+		roster.add_child(b)
+	var tabs:=HBoxContainer.new()
+	page_root.add_child(tabs)
+	var titles:={"trade":"BUY","sell":"SELL","work":"CONTRACTS","turn_in":"TURN IN","talk":"TALK"}
+	for key in titles:
+		var b:=Button.new()
+		b.text=titles[key]
+		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size=Vector2(106,37)
+		b.pressed.connect(_select_topic.bind(key))
+		if key==trader_topic:
+			b.add_theme_stylebox_override("normal",_button_style(Color("786039")))
+		tabs.add_child(b)
+	page_root.add_child(HSeparator.new())
 	match trader_topic:
-		"work":
-			_build_trader_work(trader)
-		"trade":
-			_build_trader_trade(trader)
-		"turn_in":
-			_build_trader_turn_in(trader)
-		_:
-			_build_dialogue(trader)
+		"work":_build_trader_work(trader)
+		"turn_in":_build_trader_turn_in(trader)
+		"trade","sell":_build_trader_trade(trader)
+		_:_build_dialogue(trader)
 	_update_money()
+
+func _pick_trader(id:String):
+	selected_trader_id=id
+	dialogue_response=""
+	trade_scroll=0
+	_show_traders()
 
 func _build_dialogue(trader: Dictionary) -> void:
 	var line: String = dialogue_response if not dialogue_response.is_empty() else trader.greeting
@@ -273,6 +477,9 @@ func _build_dialogue(trader: Dictionary) -> void:
 		page_root.add_child(work)
 
 func _build_trader_work(trader: Dictionary) -> void:
+	if not GameManager.QUESTS.any(func(q):return q.trader==trader.name):
+		page_root.add_child(_body_label("No contracts here. Speak to Hale or Varga."))
+		return
 	page_root.add_child(_body_label("Current work from %s" % trader.name))
 	for quest in GameManager.get_quests():
 		if quest.trader != trader.name:
@@ -296,6 +503,9 @@ func _build_trader_work(trader: Dictionary) -> void:
 		row.add_child(action)
 
 func _build_trader_turn_in(trader: Dictionary) -> void:
+	if not GameManager.QUESTS.any(func(q):return q.trader==trader.name and GameManager.active_quests().has(q.id)):
+		page_root.add_child(_body_label("No active contracts for this trader. Open Contracts to accept one."))
+		return
 	page_root.add_child(_body_label("Turn in secured contract items to receive payment and reputation."))
 	for quest in GameManager.get_quests():
 		if quest.trader != trader.name or not GameManager.active_quests().has(quest.id):
@@ -313,72 +523,125 @@ func _build_trader_turn_in(trader: Dictionary) -> void:
 		turn_in.pressed.connect(_turn_in_quest.bind(quest.id))
 		row.add_child(turn_in)
 
-func _build_trader_trade(trader: Dictionary) -> void:
-	page_root.add_child(_body_label("BUY / SELL  —  prices improve with trader loyalty."))
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+func _build_trader_trade(trader:Dictionary):
+	var buy:=trader_topic=="trade"
+	page_root.add_child(_body_label("Purchases go to your stash. Select a gun on Character to equip it." if buy else "Hale pays more for guns, Varga for medicine and Rook for parts and barter goods."))
+	var scroll:=ScrollContainer.new()
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	page_root.add_child(scroll)
-	var rows := VBoxContainer.new()
-	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var rows:=GridContainer.new()
+	rows.columns=2
+	rows.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("h_separation",14)
+	rows.add_theme_constant_override("v_separation",6)
 	scroll.add_child(rows)
-	rows.add_child(_section_label("AVAILABLE STOCK"))
-	for item_id in trader.stock:
-		var item: Dictionary = LootDatabase.ITEMS[item_id]
-		var row := HBoxContainer.new()
-		rows.add_child(row)
-		var description := _body_label("%s  /  %.1f kg" % [item.name, float(item.weight)])
-		description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(description)
-		var price := GameManager.trader_price(selected_trader_id, item_id)
-		var buy := Button.new()
-		buy.text = "BUY  %d" % price
-		buy.disabled = GameManager.money < price or GameManager.stash.first_empty() < 0
-		buy.pressed.connect(_buy_item.bind(item_id))
-		row.add_child(buy)
-	rows.add_child(_section_label("SELL FROM STASH"))
-	for slot in GameManager.stash.slots.size():
-		var held: Dictionary = GameManager.stash.get_item(slot)
-		if held.is_empty() or held.get("type", "") == "quest":
+	for i in (trader.stock.size() if buy else GameManager.stash.slots.size()):
+		var it:Dictionary=LootDatabase.make_item(trader.stock[i]) if buy else GameManager.stash.get_item(i)
+		if it.is_empty():
 			continue
-		var item_id: String = held.id
-		var sell_row := HBoxContainer.new()
-		rows.add_child(sell_row)
-		var sell_label := _body_label("%s  x%d" % [held.name, held.quantity])
-		sell_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sell_row.add_child(sell_label)
-		var value := int(float(LootDatabase.ITEMS[item_id].price) * (
-			0.45 + float(GameManager.trader_loyalty(trader.name)) * 0.04
-		))
-		var sell := Button.new()
-		sell.text = "SELL  %d" % value
-		sell.pressed.connect(_sell_item.bind(slot))
-		sell_row.add_child(sell)
+		var price:int=GameManager.trader_price(trader.id,it.id) if buy else GameManager.sale_value(trader.id,it)
+		if price<=0:
+			continue
+		var card:=PanelContainer.new()
+		card.add_theme_stylebox_override("panel",_button_style(Color("202421")))
+		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		rows.add_child(card)
+		var row:=HBoxContainer.new()
+		row.add_theme_constant_override("separation",10)
+		card.add_child(row)
+		row.add_child(FieldArt.picture(it.id,58))
+		var details:=VBoxContainer.new()
+		details.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		details.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		row.add_child(details)
+		var name_label:=Label.new()
+		name_label.text=it.name+("  ×%d"%it.quantity if it.quantity>1 else "")
+		name_label.clip_text=true
+		name_label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		name_label.tooltip_text=Armory.description(it)
+		details.add_child(name_label)
+		var line:=Label.new()
+		line.clip_text=true
+		line.text="%s   ·   %.1f kg"%[str(it.type).capitalize(),it.weight*it.quantity]
+		if it.type=="weapon":
+			line.text="%s   ·   %d loaded"%[Armory.AMMO_NAMES[Armory.specs[it.id][0]],Armory.count(it)]
+		elif it.type=="ammunition":
+			line.text="%d rounds"%Armory.count(it)
+		line.modulate=Color("abb2a0")
+		line.add_theme_font_size_override("font_size",12)
+		details.add_child(line)
+		var button:=Button.new()
+		button.custom_minimum_size=Vector2(112,38)
+		button.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		button.text=("BUY   " if buy else "SELL   ")+_format_money(price)
+		button.disabled=buy and (price>GameManager.money or Grid.space(GameManager.stash.slots,it,0,GameManager.stash.slots.size())<0)
+		if button.disabled:
+			button.tooltip_text="Insufficient funds" if price>GameManager.money else "No space for this item"
+		button.pressed.connect(_deal.bind(scroll,buy,it.id,i))
+		row.add_child(button)
+	if rows.get_child_count()==0:
+		page_root.add_child(_body_label("No items available to sell. Move equipment to the stash first."))
+	scroll.set_deferred("scroll_vertical",trade_scroll)
 
-func _show_contracts() -> void:
+func _deal(scroll:ScrollContainer,buy:bool,id:String,index:int):
+	trade_scroll=scroll.scroll_vertical
+	if buy:
+		_buy_item(id)
+	else:
+		_sell_item(index)
+
+func _show_contracts():
 	_clear_page()
-	page_root.add_child(_section_label("CONTRACT LOG"))
+	current_page="contracts"
+	page_root.add_child(_section_label("WAREHOUSE    /    "+("WEST EXIT" if location.selected else "EAST EXIT")))
+	var row:=HBoxContainer.new()
+	row.add_theme_constant_override("separation",19)
+	row.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	page_root.add_child(row)
+	var plan:=preload("res://scripts/ui/briefing.gd").new()
+	plan.west=location.selected==1
+	row.add_child(plan)
+	var scroll:=ScrollContainer.new()
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	row.add_child(scroll)
+	var list:=VBoxContainer.new()
+	list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation",8)
+	scroll.add_child(list)
 	for quest in GameManager.get_quests():
-		var row := VBoxContainer.new()
-		page_root.add_child(row)
-		var status := "COMPLETED" if GameManager.is_quest_completed(quest.id) \
-			else ("ACCEPTED" if GameManager.is_quest_accepted(quest.id) else "AVAILABLE")
-		row.add_child(_body_label("%s  /  %s" % [quest.name, status]))
-		row.add_child(_body_label("%s  —  %s" % [quest.trader, quest.description]))
-		if GameManager.has_quest_item(quest.id) and not GameManager.is_quest_completed(quest.id):
-			row.add_child(_body_label("SECURED ITEM: %s — visit %s to turn it in." % [quest.item_name, quest.trader]))
+		var done:=GameManager.is_quest_completed(quest.id)
+		var active:=GameManager.is_quest_accepted(quest.id)
+		var found:=GameManager.has_quest_item(quest.id)
+		var header:=HBoxContainer.new()
+		list.add_child(header)
+		var title:=_section_label(quest.name+"   /   "+_format_money(quest.reward))
+		title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		header.add_child(title)
+		var button:=Button.new()
+		header.add_child(button)
+		button.custom_minimum_size=Vector2(115,28)
+		button.text="COMPLETE" if done else ("TURN IN" if found and active else ("ACTIVE" if active else "ACCEPT"))
+		button.disabled=done or (active and not found)
+		button.pressed.connect(_contract_action.bind(quest,active))
+		list.add_child(_body_label(quest.trader+"   ·   "+quest.description))
+		list.add_child(HSeparator.new())
+	var intel:int=GameManager.station_levels.get("intel_desk",0)
+	page_root.add_child(_body_label(["Gold marks the route through both loading lanes. Upgrade the intel desk for contract leads." if not location.selected else "Follow the west lane north through the door. Upgrade the intel desk for contract leads.","Amber areas mark possible contract locations. The dotted line leads to the exit.","Amber circles mark possible item locations. The dotted line leads to the exit."][intel]))
 
-func _on_loadout_selected(index: int) -> void:
-	GameManager.selected_loadout = GameManager.LOADOUTS.keys()[index]
-	GameManager.save_state()
-	_show_character()
-
-func _on_trader_selected(index: int, selector: OptionButton) -> void:
-	selected_trader_id = str(selector.get_item_metadata(index))
-	trader_topic = "talk"
-	dialogue_response = ""
-	_show_traders()
+func _contract_action(quest:Dictionary,active:bool):
+	for trader in GameManager.get_traders():
+		if trader.name==quest.trader:
+			selected_trader_id=trader.id
+	if active:
+		_turn_in_quest(quest.id)
+	else:
+		_accept_quest(quest.id)
+	_show_contracts()
 
 func _select_topic(topic: String) -> void:
+	trade_scroll=0
 	trader_topic = topic
 	dialogue_response = ""
 	_show_traders()
@@ -393,11 +656,13 @@ func _reset_dialogue() -> void:
 	_show_traders()
 
 func _accept_quest(quest_id: String) -> void:
+	NetworkManager.mirror("accept",quest_id)
 	GameManager.accept_quest(quest_id)
 	message_label.text = "Contract accepted. Its marked objective can now spawn in the raid."
 	_show_traders()
 
 func _turn_in_quest(quest_id: String) -> void:
+	NetworkManager.mirror("turn",quest_id)
 	if GameManager.turn_in_quest(quest_id):
 		message_label.text = "Contract complete. Payment and trader reputation received."
 	else:
@@ -405,10 +670,12 @@ func _turn_in_quest(quest_id: String) -> void:
 	_show_traders()
 
 func _buy_item(item_id: String) -> void:
+	NetworkManager.mirror("buy",selected_trader_id,item_id)
 	message_label.text = "Purchase complete." if GameManager.buy_from_trader(selected_trader_id, item_id) else "Insufficient funds or stash space."
 	_show_traders()
 
 func _sell_item(slot: int) -> void:
+	NetworkManager.mirror("sell",selected_trader_id,"",slot)
 	message_label.text = "Item sold." if GameManager.sell_to_trader(selected_trader_id, slot) else "This item cannot be sold here."
 	_show_traders()
 
@@ -417,20 +684,38 @@ func _pack_item(slot: int) -> void:
 	_show_character()
 
 func _upgrade_station(station_id: String) -> void:
+	NetworkManager.mirror("upgrade",station_id)
 	message_label.text = "Station upgraded." if GameManager.upgrade_station(station_id) else "Not enough currency or station already at maximum level."
 	_show_hideout()
 	_update_money()
 
 func _craft(station_id: String, item_id: String) -> void:
+	NetworkManager.mirror("craft",station_id,item_id)
 	message_label.text = "Crafting complete." if GameManager.craft_item(station_id, item_id) else "Station level, materials, stash space, or currency is insufficient."
 	_show_hideout()
 	_update_money()
 
+func _equip():
+	equipment.visible=true
+	equipment.sync(GameManager.prepared_inventory.slots,GameManager.stash.slots,[],[])
+
+func _input(event):
+	if equipment.visible and event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode==KEY_ESCAPE:
+			equipment.exit_grid()
+		else:
+			equipment.key(event.keycode)
+
+func _notice(message:String):
+	message_label.text=message
+	_update_money()
+	_show_character()
+
 func _deploy() -> void:
-	GameManager.reset_raid()
-	var error := get_tree().change_scene_to_file(RAID_SCENE)
-	if error != OK:
-		push_error("Could not start raid scene: %s" % error_string(error))
+	if Armory.select(GameManager.prepared_inventory.slots,GameManager.selected_loadout)<0:
+		_supply()
+		return
+	NetworkManager.launch(location.selected,mode.selected)
 
 func _update_money() -> void:
 	money_label.text = "ROUBLES  %s" % _format_money(GameManager.money)
@@ -453,6 +738,7 @@ func _section_label(text: String) -> Label:
 func _body_label(text: String = "") -> Label:
 	var label := Label.new()
 	label.text = text
+	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.add_theme_color_override("font_color", TEXT_COLOR)
 	return label
@@ -462,3 +748,11 @@ func _button_style(color: Color) -> StyleBoxFlat:
 	style.bg_color = color
 	style.set_content_margin_all(10)
 	return style
+
+
+func _refresh_equipment():
+	if equipment.visible:
+		_equip()
+	_refresh_deploy()
+
+
