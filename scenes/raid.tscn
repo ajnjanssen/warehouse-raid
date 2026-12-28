@@ -1,0 +1,63 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/raid.gd" id="1_raid"]
+
+[node name="Raid" type="Node2D"]
+script = ExtResource("1_raid")
+
+[node name="PlayerSpawns" type="Node2D" parent="."]
+
+[node name="SouthWest" type="Marker2D" parent="PlayerSpawns"]
+position = Vector2(220, 1840)
+
+[node name="LoadingOffice" type="Marker2D" parent="PlayerSpawns"]
+position = Vector2(420, 1790)
+
+[node name="ServiceHall" type="Marker2D" parent="PlayerSpawns"]
+position = Vector2(520, 1450)
+
+[node name="QuestItemSpawns" type="Node2D" parent="."]
+
+[node name="manifest" type="Node2D" parent="QuestItemSpawns"]
+
+[node name="OfficeDesk" type="Marker2D" parent="QuestItemSpawns/manifest"]
+position = Vector2(2640, 180)
+
+[node name="DispatchShelf" type="Marker2D" parent="QuestItemSpawns/manifest"]
+position = Vector2(2920, 390)
+
+[node name="RecordsRoom" type="Marker2D" parent="QuestItemSpawns/manifest"]
+position = Vector2(2820, 690)
+
+[node name="medical_case" type="Node2D" parent="QuestItemSpawns"]
+
+[node name="ColdRoom" type="Marker2D" parent="QuestItemSpawns/medical_case"]
+position = Vector2(260, 260)
+
+[node name="ClinicStore" type="Marker2D" parent="QuestItemSpawns/medical_case"]
+position = Vector2(560, 900)
+
+[node name="WestPallets" type="Marker2D" parent="QuestItemSpawns/medical_case"]
+position = Vector2(720, 1090)
+
+[node name="tool_crate" type="Node2D" parent="QuestItemSpawns"]
+
+[node name="FreightStack" type="Marker2D" parent="QuestItemSpawns/tool_crate"]
+position = Vector2(1830, 250)
+
+[node name="CentralStores" type="Marker2D" parent="QuestItemSpawns/tool_crate"]
+position = Vector2(2150, 800)
+
+[node name="RepairBay" type="Marker2D" parent="QuestItemSpawns/tool_crate"]
+position = Vector2(1840, 1780)
+
+[node name="EvacSpawns" type="Node2D" parent="."]
+
+[node name="North Loading Bay" type="Marker2D" parent="EvacSpawns"]
+position = Vector2(3000, 180)
+
+[node name="Canal Gate" type="Marker2D" parent="EvacSpawns"]
+position = Vector2(3000, 1900)
+
+[node name="South Ramp" type="Marker2D" parent="EvacSpawns"]
+position = Vector2(180, 1980)
