@@ -6,13 +6,18 @@ const STYLE={
 	"Guard":[.48,3,.62,.086],"Boss":[.39,4,.52,.064]
 }
 
+const FACTIONS={"Operator":"team","PMC":"contract","Scav":"local","Guard":"local","Boss":"local","Raider":"raiders"}
+
+static func hostile(a,b)->bool:
+	return a!=b and FACTIONS[a.role]!=FACTIONS[b.role]
+
 static func investigate(a,noise:Vector3,strength:float):
 	if a.state not in ["PATROL","SEARCH","INVESTIGATE","SUSPICIOUS"]:
 		return
 	if a.state=="SEARCH" and a.timer>3 and strength<.5:
 		return
 	var error:float=(1.0-strength)*1.7
-	a.memory=Vector3(noise.x+randf_range(-error,error),0,noise.z+randf_range(-error,error))
+	a.memory=Vector3(noise.x+randf_range(-error,error),noise.y,noise.z+randf_range(-error,error))
 	if a.state!="SUSPICIOUS" and a.state!="INVESTIGATE":
 		a.state="SUSPICIOUS"
 		a.timer=randf_range(.27,.58)
@@ -22,11 +27,12 @@ static func volley(world,a,aim:Vector3,profile:Array):
 	if a.cooldown>0 or a.busy>0 or a.stagger>0 or a.volley_delay>0:
 		return
 	var line:Vector3=aim+Vector3.UP*1.25-a.eye()
+	line.y=0
 	if -a.basis.z.dot(line.normalized())<.986:
 		return
 	var ignore:Array[RID]=[a.get_rid()]
 	var first:Dictionary=world.ray(a.eye(),a.eye()+line,2,ignore)
-	if not first.is_empty() and first.collider.peer<0:
+	if not first.is_empty() and not hostile(a,first.collider):
 		return
 	if a.burst==0:
 		a.burst=randi_range(1 if a.role=="Scav" else 2,profile[1])
@@ -47,7 +53,7 @@ static func update(world,a,dt:float):
 	a.fatigue=maxf(0,a.fatigue-dt)
 	a.velocity=Vector3.ZERO
 	for p in world.actors.values():
-		if p.peer<1 or not p.active:
+		if not p.active or not hostile(a,p):
 			continue
 		var delta:Vector3=p.eye()-a.eye()
 		var d:=delta.length()
@@ -71,6 +77,14 @@ static func update(world,a,dt:float):
 					ally.state="SUSPICIOUS"
 					ally.timer=.3
 					ally.memory=a.memory+a.basis.x*(1.8 if ally.peer%2==0 else -1.8)
+		if a.contact_id!=target.peer or a.state not in ["COMBAT","ALERT"]:
+			if a.contact_id!=target.peer or world.elapsed>a.alert_until:
+				world.sound(a.position,"alert/concrete/"+a.role,10,a.peer)
+				a.alert_until=world.elapsed+3.0
+			a.contact_id=target.peer
+			a.detection=minf(.25,a.detection)
+			a.state="ALERT"
+			a.timer=profile[0]*.78
 		var light:=1.6 if target.lamp else (1.0 if world.power else .53)
 		a.detection+=dt*light*(.55 if target.sneaking else 1.0)/((1+best*.065)*profile[0])
 		if a.state not in ["COMBAT","ALERT"]:
@@ -104,9 +118,11 @@ static func update(world,a,dt:float):
 	match a.state:
 		"PATROL":
 			if a.timer<=0:
-				a.destination=Vector3(randf_range(-19,19),0,randf_range(-14,23))
+				a.destination=Vector3(randf_range(-19,32),0,randf_range(-14,23))
+				if a.role=="Raider" and (a.position.y>2.9 or randf()<.2):
+					a.destination=Vector3(randf_range(-4.4,4.4),3.2,0)
 				a.timer=randf_range(6,14)
-			if a.destination.distance_to(a.position)<.8:
+			if a.destination.distance_to(a.position)<.8 or (a.timer>4 and sin(a.timer*1.6+a.peer)>.93):
 				a.rotate_y(dt*.72)
 			else:
 				walk(world,a,a.destination,1.35,dt)
@@ -149,15 +165,47 @@ static func update(world,a,dt:float):
 
 static func face(a,p:Vector3,dt):
 	var offset:Vector3=p-a.position
+	offset.y=0
 	if offset.length_squared()<.001:
 		return
 	a.rotation.y=rotate_toward(a.rotation.y,atan2(-offset.x,-offset.z),dt*3.4)
 
+static func approach(a,goal:Vector3,speed:float,dt:float,turn:bool):
+	var offset:Vector3=goal-a.position
+	offset.y=0
+	if offset.length()>.12:
+		a.velocity=offset.normalized()*speed
+		if turn:
+			face(a,goal,dt)
+
 static func walk(world,a,goal:Vector3,speed:float,dt:float,turn:=true):
+	var on_deck:bool=a.position.y>3.04
+	var high:=goal.y>1.7
+	if on_deck:
+		var next:=Vector3(-5,3.2,0)
+		if high:
+			next=Vector3(clampf(goal.x,-5.45,5.45),3.2,clampf(goal.z,-.85,.85))
+		elif absf(a.position.x+5)<.25:
+			next=Vector3(-5,0,9.7)
+		approach(a,next,speed,dt,turn)
+		a.route.clear()
+		a.next_path=0
+		return
+	if a.position.y>.055 and absf(absf(a.position.x)-5)<1.17:
+		var left:bool=a.position.x<0
+		var waypoint:=Vector3(-5 if left else 5,0,0 if high else (9.65 if left else -8))
+		approach(a,waypoint,speed,dt,turn)
+		a.next_path=0
+		return
+	if high:
+		goal=Vector3(-5,0,9.6)
+		if a.position.distance_to(goal)<.81:
+			approach(a,Vector3(-5,3.2,2),speed,dt,turn)
+			return
 	if a.next_path<=0:
 		a.next_path=.36
 		var start:=Vector2i(roundi(a.position.x*2),roundi(a.position.z*2))
-		var end:=Vector2i(clampi(roundi(goal.x*2),-40,40),clampi(roundi(goal.z*2),-30,50))
+		var end:=Vector2i(clampi(roundi(goal.x*2),-40,65),clampi(roundi(goal.z*2),-30,50))
 		if world.grid.is_in_boundsv(start):
 			a.route=world.grid.get_point_path(start,end,true)
 	while not a.route.is_empty():

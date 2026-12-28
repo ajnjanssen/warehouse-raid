@@ -25,12 +25,16 @@ records = {
 		{"id": "bandage", "weight": 17, "min": 1, "max": 1},
 	],
 	"toolbox": [
+		{"id":"east_key","weight":28,"min":1,"max":1},
+		{"id":"grip","weight":16,"min":1,"max":1},
 		{"id": "wire_spool", "weight": 40, "min": 1, "max": 2},
 		{"id": "weapon_part", "weight": 30, "min": 1, "max": 1},
 		{"id": "radio", "weight": 10, "min": 1, "max": 1},
 		{"id": "ammo_556", "weight": 20, "min": 1, "max": 1},
 	],
 	"filing_cabinet": [
+		{"id":"west_key","weight":24,"min":1,"max":1},
+		{"id":"suppressor","weight":11,"min":1,"max":1},
 		{"id": "wire_spool", "weight": 34, "min": 1, "max": 1},
 		{"id": "bandage", "weight": 24, "min": 1, "max": 1},
 		{"id": "radio", "weight": 10, "min": 1, "max": 1},

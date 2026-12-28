@@ -16,6 +16,13 @@ var dialogue_response := ""
 var equipment := preload("res://scripts/field_grid.gd").new()
 var location := OptionButton.new()
 var mode:=OptionButton.new()
+var staging:CanvasLayer
+var phase:Label
+var progress:ProgressBar
+var station_id:="workbench"
+var station_status:Label
+var deliveries:Button
+var refresh_time:=0.0
 var deploy:=Button.new()
 var supply:=Button.new()
 var trade_scroll:=0
@@ -29,6 +36,7 @@ func _ready() -> void:
 	NetworkManager.notice.connect(_notice)
 	theme=FieldArt.skin()
 	_build_shell()
+	_build_stage()
 	_show_character()
 	if "--traders" in OS.get_cmdline_user_args():
 		_show_traders()
@@ -41,6 +49,9 @@ func _ready() -> void:
 		NetworkManager.last_practice=""
 	elif not GameManager.raid_report.is_empty():
 		_show_report()
+		if NetworkManager.just_finished:
+			NetworkManager.just_finished=false
+			_debrief()
 	elif GameManager.first_issue:
 		message_label.text="Field kit issued. Spare weapons and ammunition are in your stash."
 
@@ -84,7 +95,7 @@ func _build_shell() -> void:
 
 	var navigation := VBoxContainer.new()
 	navigation.custom_minimum_size = Vector2(205, 0)
-	navigation.add_theme_constant_override("separation", 7)
+	navigation.add_theme_constant_override("separation", 5)
 	body.add_child(navigation)
 	navigation.add_child(_section_label("01   /   PREPARE"))
 	_add_navigation(navigation,"Character",_show_character)
@@ -92,6 +103,8 @@ func _build_shell() -> void:
 	_add_navigation(navigation,"Traders",_show_traders)
 	_add_navigation(navigation,"Map & contracts",_show_contracts)
 	_add_navigation(navigation,"Hideout",_show_hideout)
+	if not GameManager.raid_report.is_empty():
+		_add_navigation(navigation,"Last raid",_debrief)
 	_add_navigation(navigation,"Field guide",_guide)
 	navigation.add_child(HSeparator.new())
 	navigation.add_child(_section_label("02   /   DEPLOY"))
@@ -151,7 +164,7 @@ func _build_shell() -> void:
 func _add_navigation(parent: VBoxContainer, title: String, action: Callable) -> void:
 	var button := Button.new()
 	button.text = title
-	button.custom_minimum_size = Vector2(190, 35)
+	button.custom_minimum_size = Vector2(190, 32)
 	button.alignment=HORIZONTAL_ALIGNMENT_LEFT
 	button.add_theme_font_size_override("font_size",16)
 	button.pressed.connect(action)
@@ -166,7 +179,7 @@ func _clear_page() -> void:
 
 func _mode_changed(_index:int):
 	_refresh_deploy()
-	message_label.text="Solo practice. You keep your gear and leave all loot behind." if mode.selected else "Live raid. Only secured items survive death."
+	message_label.text="Solo practice. You keep your gear and leave all loot behind." if mode.selected else "Live raid. Your pouch, armband and scabbard survive death."
 
 func _refresh_deploy():
 	mode.disabled=not multiplayer.multiplayer_peer is OfflineMultiplayerPeer
@@ -224,7 +237,7 @@ func _show_character() -> void:
 	head.add_child(edit)
 	var weapons:=HBoxContainer.new()
 	stack.add_child(weapons)
-	for key in ["Rifleman","Scout","Breacher"]:
+	for key in ["Rifleman","Scout","Breacher","Sidearm"]:
 		var id:String=key
 		var carried:=Armory.select(gear,id,false)
 		var held:bool=carried>=0 and gear[carried].id==id
@@ -288,7 +301,7 @@ func _show_character() -> void:
 	stash.columns=6
 	stash.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	scroll.add_child(stash)
-	for category in ["weapon","ammunition","medical","armor","helmet","pack","rig","ordnance","quest","weapon_part","barter"]:
+	for category in ["weapon","ammunition","key","mod","loose","empty_mag","ear","band","mask","eyes","melee","medical","armor","helmet","pack","rig","ordnance","quest","weapon_part","barter"]:
 		for item in GameManager.stash.slots:
 			if item.get("type","")==category:
 				var entry:=_tile(item,64)
@@ -357,50 +370,130 @@ func _guide():
 		"01    PREPARE    •    Select a weapon to pack it and its ammunition. Quick Outfit also packs protection and medical supplies. Get contracts from Traders.",
 		"02    MOVE    •    You enter in the southwest. North is up. WASD moves, Shift sprints, Ctrl or C crouches, Q / E leans. Hold right mouse to aim.",
 		"03    ENGAGE    •    Left mouse fires. B changes fire mode. R reloads, Shift + R discards the old load, Alt + R checks it. T toggles the light. L toggles the laser. G throws a grenade.",
-		"04    SEARCH    •    F operates doors and searches nearby loot. Space breaches. Tab opens gear, health and tasks. Time keeps moving. Double-click loot or Ctrl + click to transfer.",
+		"04    SEARCH    •    Scroll for nearby actions and press F to confirm. Space breaches timber. V strikes. Tab opens gear and health without pausing. Ctrl + click transfers.",
 		"05    TREAT    •    Drag supplies to a limb or use 4–9. Bandages stop light bleeding, tourniquets stop heavy bleeding and splints treat fractures. A trauma kit restores health.",
-		"06    LEAVE    •    Find the green beacon at the selected northern exit. Stand still for four seconds. Only the secure row survives death."]:
+		"06    LEAVE    •    Stand still at the selected green exit for four seconds. The pouch, armband and scabbard stay with you on death. Check Hideout for insurance returns."]:
 		page_root.add_child(_body_label(line))
 
 func _show_report():
 	var r:=GameManager.raid_report
 	message_label.text="%s     /     %d kills     ·     %d shots     ·     %d items secured"%[r.result,r.kills,r.shots,r.secured]
 
-func _show_hideout() -> void:
+func _debrief():
 	_clear_page()
-	page_root.add_child(_section_label("HIDEOUT  /  SAFEHOUSE"))
-	page_root.add_child(_body_label("A quiet place to recover, maintain equipment and prepare for the next deployment."))
-	for station_id in GameManager.STATIONS:
-		var station: Dictionary = GameManager.STATIONS[station_id]
-		var row := HBoxContainer.new()
-		page_root.add_child(row)
-		var description := _body_label()
-		description.text = "%s  /  LEVEL %d\n%s" % [
-			station.name, int(GameManager.station_levels[station_id]), station.description,
-		]
-		description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(description)
-		var upgrade := Button.new()
-		upgrade.text = "UPGRADE  %d" % (int(station.upgrade_cost) * (int(GameManager.station_levels[station_id]) + 1))
-		upgrade.disabled = int(GameManager.station_levels[station_id]) >= 2
-		if upgrade.disabled:
-			upgrade.text="MAX LEVEL"
-		upgrade.pressed.connect(_upgrade_station.bind(station_id))
-		row.add_child(upgrade)
-		if station_id == "workbench":
-			var craft_ammo := Button.new()
-			craft_ammo.text = "CRAFT AMMO"
-			craft_ammo.tooltip_text="1 rifle bolt + %d roubles for 30 rounds of 5.56"%(260 if GameManager.station_levels[station_id]>=2 else 400)
-			craft_ammo.disabled = int(GameManager.station_levels[station_id]) < 1
-			craft_ammo.pressed.connect(_craft.bind(station_id, "ammo_556"))
-			row.add_child(craft_ammo)
-		elif station_id == "med_station":
-			var craft_med := Button.new()
-			craft_med.text = "CRAFT TRAUMA KIT"
-			craft_med.tooltip_text="1 bandage + %d roubles for a trauma kit"%(423 if GameManager.station_levels[station_id]>=2 else 650)
-			craft_med.disabled = int(GameManager.station_levels[station_id]) < 1
-			craft_med.pressed.connect(_craft.bind(station_id, "medkit"))
-			row.add_child(craft_med)
+	var r:=GameManager.raid_report
+	page_root.add_child(_section_label(r.result+"    /    %d m %02d s    /    +%d XP    ·    %d total"%[int(r.get("seconds",0))/60,int(r.get("seconds",0))%60,int(r.get("xp",0)),GameManager.xp]))
+	page_root.add_child(_body_label("%d shots    /    %d kills    /    %d items secured"%[r.shots,r.kills,r.secured]))
+	var columns:=HBoxContainer.new()
+	columns.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	columns.add_theme_constant_override("separation",36)
+	page_root.add_child(columns)
+	var left:=VBoxContainer.new()
+	columns.add_child(left)
+	left.custom_minimum_size.x=268
+	left.add_child(_section_label("DAMAGE RECEIVED"))
+	var parts=preload("res://scripts/player_3d.gd").PARTS
+	var damage:Array=r.get("damage",[0,0,0,0,0,0,0])
+	for k in 7:
+		left.add_child(_body_label("%s     /     %d"%[parts[k],damage[k]]))
+		var bar:=ProgressBar.new()
+		bar.value=damage[k]
+		bar.show_percentage=false
+		bar.custom_minimum_size.y=7
+		left.add_child(bar)
+	var scroll:=ScrollContainer.new()
+	scroll.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	columns.add_child(scroll)
+	var list:=VBoxContainer.new()
+	list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation",11)
+	scroll.add_child(list)
+	var contacts:=[]
+	for faction in r.get("hits",{}):
+		contacts.append("%s × %d"%[faction,r.hits[faction]])
+	var standings:=[]
+	for trader in GameManager.TRADERS:
+		standings.append("%s  %.2f"%[trader.name,r.get("rep",{}).get(trader.name,0)])
+	for group in [["HITS BY FACTION",contacts],["FOUND IN RAID",r.get("found",[])],["INSURANCE   /   COLLECT AT HIDEOUT",r.get("insured",[])],["REPUTATION",standings]]:
+		list.add_child(_section_label(group[0]))
+		list.add_child(_body_label("   ·   ".join(group[1]) if not group[1].is_empty() else "None"))
+	var back:=Button.new()
+	back.text="RETURN TO CHARACTER"
+	back.custom_minimum_size.y=37
+	back.pressed.connect(_show_character)
+	page_root.add_child(back)
+
+func _choose_station(id:String):
+	station_id=id
+	_show_hideout()
+
+func _show_hideout():
+	_clear_page()
+	current_page="hideout"
+	var station:Dictionary=GameManager.STATIONS[station_id]
+	var tier:int=GameManager.station_levels[station_id]
+	var tabs:=HBoxContainer.new()
+	page_root.add_child(tabs)
+	for id in GameManager.STATIONS:
+		var tab:=Button.new()
+		tab.text=GameManager.STATIONS[id].name.to_upper()
+		tab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		tab.custom_minimum_size.y=31
+		tab.pressed.connect(_choose_station.bind(id))
+		tabs.add_child(tab)
+	var room:=preload("res://scripts/ui/safehouse.gd").new()
+	room.active=room.IDs.find(station_id)
+	room.selected.connect(_choose_station)
+	page_root.add_child(room)
+	station_status=_body_label()
+	page_root.add_child(station_status)
+	var bar:=HBoxContainer.new()
+	page_root.add_child(bar)
+	var upgrade:=Button.new()
+	upgrade.text="MAX LEVEL" if tier>=2 else "UPGRADE   %d"%(station.upgrade_cost*(tier+1))
+	upgrade.disabled=tier>=2
+	upgrade.pressed.connect(_upgrade_station.bind(station_id))
+	bar.add_child(upgrade)
+	if station_id!="intel_desk":
+		var craft:=Button.new()
+		var medical:=station_id=="med_station"
+		craft.text="CRAFT TRAUMA KIT" if medical else "CRAFT 5.56"
+		craft.disabled=tier<1 or GameManager.jobs.any(func(job):return job.station==station_id)
+		craft.pressed.connect(_craft.bind(station_id,"medkit" if medical else "ammo_556"))
+		bar.add_child(craft)
+	if station_id=="workbench":
+		var mods:=Button.new()
+		mods.text="MOD WEAPONS"
+		mods.tooltip_text="Right-click a weapon and select Mod."
+		mods.pressed.connect(_equip)
+		bar.add_child(mods)
+	deliveries=Button.new()
+	deliveries.pressed.connect(_collect)
+	bar.add_child(deliveries)
+	for b in bar.get_children():
+		b.custom_minimum_size.y=35
+		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_refresh_jobs()
+
+func _refresh_jobs():
+	var tier:int=GameManager.station_levels[station_id]
+	var text:String=GameManager.STATIONS[station_id].description
+	if station_id!="intel_desk":
+		var med:=station_id=="med_station"
+		var cost:=roundi((650 if med else 400)*(.65 if tier>=2 else 1.0))
+		text="Recipe   /   %s + %d roubles   ·   %ds   /   FiR materials save 25%%"%["Bandage" if med else "Rifle bolt assembly",cost,18 if tier>=2 else 40]
+	station_status.text=text
+	var due:=INF
+	for task in GameManager.jobs+GameManager.returns:
+		due=minf(due,task.end-Time.get_unix_time_from_system())
+	deliveries.disabled=due>0
+	deliveries.text="NO DELIVERIES" if due==INF else ("COLLECT DELIVERY" if due<=0 else "DELIVERY   %ds"%ceili(due))
+
+func _collect():
+	NetworkManager.mirror("collect")
+	message_label.text="Delivered to stash    /    %d"%GameManager.collect_jobs()
+	_show_hideout()
 
 func _show_traders() -> void:
 	_clear_page()
@@ -519,7 +612,7 @@ func _build_trader_turn_in(trader: Dictionary) -> void:
 		row.add_child(description)
 		var turn_in := Button.new()
 		turn_in.text = "TURN IN  +%d" % int(quest.reward)
-		turn_in.disabled = not GameManager.stash.contains(quest.item_id)
+		turn_in.disabled = not GameManager.has_quest_item(quest.id)
 		turn_in.pressed.connect(_turn_in_quest.bind(quest.id))
 		row.add_child(turn_in)
 
@@ -628,7 +721,7 @@ func _show_contracts():
 		list.add_child(_body_label(quest.trader+"   ·   "+quest.description))
 		list.add_child(HSeparator.new())
 	var intel:int=GameManager.station_levels.get("intel_desk",0)
-	page_root.add_child(_body_label(["Gold marks the route through both loading lanes. Upgrade the intel desk for contract leads." if not location.selected else "Follow the west lane north through the door. Upgrade the intel desk for contract leads.","Amber areas mark possible contract locations. The dotted line leads to the exit.","Amber circles mark possible item locations. The dotted line leads to the exit."][intel]))
+	page_root.add_child(_body_label(["Gold shows the keyless route under the catwalk. Use the blue Dispatch key for the east shortcut." if not location.selected else "Head north through the west door. Use the yellow gate key or breach with Space.","Amber areas mark possible contract locations. The dotted line leads to the exit.","Amber circles mark possible item locations. The dotted line leads to the exit."][intel]))
 
 func _contract_action(quest:Dictionary,active:bool):
 	for trader in GameManager.get_traders():
@@ -691,7 +784,7 @@ func _upgrade_station(station_id: String) -> void:
 
 func _craft(station_id: String, item_id: String) -> void:
 	NetworkManager.mirror("craft",station_id,item_id)
-	message_label.text = "Crafting complete." if GameManager.craft_item(station_id, item_id) else "Station level, materials, stash space, or currency is insufficient."
+	message_label.text = "Crafting started. Collect the delivery here." if GameManager.craft_item(station_id, item_id) else "Station level, materials, stash space, or currency is insufficient."
 	_show_hideout()
 	_update_money()
 
@@ -700,6 +793,11 @@ func _equip():
 	equipment.sync(GameManager.prepared_inventory.slots,GameManager.stash.slots,[],[])
 
 func _input(event):
+	if staging and staging.visible:
+		if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+			NetworkManager.cancel_queue()
+			get_viewport().set_input_as_handled()
+		return
 	if equipment.visible and event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode==KEY_ESCAPE:
 			equipment.exit_grid()
@@ -751,8 +849,57 @@ func _button_style(color: Color) -> StyleBoxFlat:
 
 
 func _refresh_equipment():
+	_update_money()
+	if current_page=="hideout":
+		_show_hideout()
 	if equipment.visible:
 		_equip()
 	_refresh_deploy()
 
+func _build_stage():
+	staging=CanvasLayer.new()
+	staging.layer=12
+	add_child(staging)
+	var shade:=ColorRect.new()
+	shade.color=Color(.02,.028,.021,.95)
+	staging.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center:=CenterContainer.new()
+	shade.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var list:=VBoxContainer.new()
+	list.custom_minimum_size.x=495
+	list.add_theme_constant_override("separation",19)
+	center.add_child(list)
+	list.add_child(_section_label("WAREHOUSE   /   DEPLOYMENT"))
+	phase=Label.new()
+	list.add_child(phase)
+	progress=ProgressBar.new()
+	progress.custom_minimum_size.y=15
+	progress.show_percentage=false
+	list.add_child(progress)
+	var cancel:=Button.new()
+	cancel.text="CANCEL    /    RETURN TO EQUIPMENT"
+	cancel.custom_minimum_size.y=45
+	cancel.pressed.connect(NetworkManager.cancel_queue)
+	list.add_child(cancel)
+	NetworkManager.stage_changed.connect(_stage)
+	_stage()
 
+func _stage():
+	staging.visible=NetworkManager.waiting or NetworkManager.staging
+	if staging.visible:
+		get_viewport().gui_release_focus()
+	AudioManager.lobby(not NetworkManager.staging)
+
+func _process(_dt):
+	refresh_time-=_dt
+	if current_page=="hideout" and refresh_time<=0:
+		refresh_time=.3
+		_refresh_jobs()
+	if not staging or not staging.visible:
+		return
+	var pct:=1.0-NetworkManager.clock/NetworkManager.STAGE_TIME
+	progress.value=0.0 if NetworkManager.waiting else pct*100.0
+	var state:="Waiting for host" if NetworkManager.waiting else ("Checking equipment" if pct<.35 else ("Preparing squad and patrols" if pct<.7 else "Synchronizing raid"))
+	phase.text=state+"     /     "+("West gate" if NetworkManager.location else "East gate")

@@ -36,6 +36,17 @@ var weapon_id:=""
 var outfit:=0
 var recoil:=0.0
 var kills:=0
+var policy_ids:Array=[]
+var damage:=[0,0,0,0,0,0,0]
+var hits:Dictionary={}
+var stunned:=0.0
+var impulse:=Vector3.ZERO
+var concussion:=0.0
+var mods:Array=[]
+var contact_id:=0
+var alert_until:=0.0
+var note:=""
+var note_left:=0.0
 var trigger_wait:=0.0
 var burst:=0
 var volley_delay:=0.0
@@ -61,7 +72,10 @@ var smoke := CPUParticles3D.new()
 
 func _ready():
 	collision_layer = 2
-	collision_mask = 7
+	collision_mask = 15
+	floor_snap_length=.46
+	floor_max_angle=.72
+	floor_constant_speed=true
 	var col := CollisionShape3D.new()
 	col.shape = CapsuleShape3D.new()
 	col.shape.radius = .32
@@ -121,7 +135,11 @@ func eye() -> Vector3:
 
 func update_gear():
 	weapon_id=bag[selected].get("id","")
-	outfit=int(not bag[26].is_empty())+2*int(not bag[27].is_empty())+4*int(not bag[29].is_empty())
+	mods=bag[selected].get("mods",["device"])
+	if "device" not in mods:
+		lamp=false
+		laser=false
+	outfit=int(not bag[26].is_empty())+2*int(not bag[27].is_empty())+4*int(not bag[29].is_empty())+8*int(not bag[33].is_empty())+16*int(not bag[31].is_empty())+32*int(not bag[32].is_empty())+64*int(not bag[34].is_empty())
 
 func animate(delta: float):
 	if not visible or not active:
@@ -144,11 +162,14 @@ func animate(delta: float):
 	dot.visible=laser and raised
 	if dot.visible:
 		var end := eye()-transform.basis.z*16
-		var q := PhysicsRayQueryParameters3D.create(eye(),end,5)
+		var q := PhysicsRayQueryParameters3D.create(eye(),end,13)
 		var hit := get_world_3d().direct_space_state.intersect_ray(q)
 		dot.global_position = hit.get("position",end)+transform.basis.z*.04
 
 func wound(index: int,amount: int):
+	damage[index]+=mini(limbs[index],amount)
+	if index==0 and amount>=12:
+		concussion=4.5
 	limbs[index] = maxi(0,limbs[index]-amount)
 	pain = 1
 	if amount>10:
@@ -158,7 +179,7 @@ func wound(index: int,amount: int):
 
 func view() -> Array:
 	return [position,rotation.y,role,travel,lamp,laser,lean,sneaking,busy,shot_index,
-		weapon_id,outfit,stride,flags&2,job,job_length,selected,automatic]
+		weapon_id,outfit,stride,flags&2,job,job_length,selected,automatic,mods,stunned,stamina,concussion]
 
 func display(v: Array):
 	position=v[0]
@@ -178,3 +199,7 @@ func display(v: Array):
 	job_length=v[15]
 	selected=v[16]
 	automatic=v[17]
+	mods=v[18]
+	stunned=v[19]
+	stamina=v[20]
+	concussion=v[21]

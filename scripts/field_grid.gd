@@ -3,8 +3,8 @@ extends CanvasLayer
 const FieldArt=preload("res://scripts/ui/field_art.gd")
 const Actor=preload("res://scripts/player_3d.gd")
 const Armory=preload("res://scripts/armory.gd")
-const SLOTS=["1   Primary","2   Secondary","Helmet","Armor","Rig","Backpack","3   Reserve"]
-const TYPES=["weapon","weapon","helmet","armor","rig","pack","weapon"]
+const SLOTS=["1  On sling","2  On back","Headwear","Body armor","Tactical rig","Backpack","3  Holster","Earpiece","Face cover","Armband","Eyewear","Scabbard"]
+const TYPES=["weapon","weapon","helmet","armor","rig","pack","weapon","ear","mask","band","eyes","melee"]
 var host
 var menu:=false
 var bag:Array=[]
@@ -29,6 +29,7 @@ class Cell extends Button:
 		if index<0 or owner_grid.item(index).is_empty():
 			return null
 		owner_grid.select(index)
+		AudioManager.ui_sound(0)
 		var ghost:=FieldArt.picture(owner_grid.item(index).id,84)
 		set_drag_preview(ghost)
 		return index
@@ -54,7 +55,7 @@ class Cell extends Button:
 static func footprint(it:Dictionary)->Vector2i:
 	var s:=Vector2i.ONE
 	match it.get("type",""):
-		"weapon": s=Vector2i(3,1)
+		"weapon": s=Vector2i(2 if it.id=="Sidearm" else 3,1)
 		"armor","pack": s=Vector2i(2,2)
 		"rig","helmet": s=Vector2i(2,1)
 	if it.get("id","")=="medkit":
@@ -64,9 +65,11 @@ static func footprint(it:Dictionary)->Vector2i:
 static func fits(arr:Array,it:Dictionary,i:int,ignore:=-1)->bool:
 	if i<0 or i>=arr.size() or (i!=ignore and not arr[i].is_empty()):
 		return false
-	if arr.size()==31 and i>=24:
-		return TYPES[i-24]==it.type
-	var width:=4 if arr.size()==31 else 6
+	if arr.size()==Armory.SIZE and i>=36:
+		return footprint(it)==Vector2i.ONE
+	if arr.size()==Armory.SIZE and i>=24:
+		return TYPES[i-24]==it.type and (i!=30 or it.id=="Sidearm")
+	var width:=4 if arr.size()==Armory.SIZE else 6
 	var limit:=arr.size()
 	if width==4:
 		limit=8 if i<8 else (20 if i<20 else 24)
@@ -113,7 +116,7 @@ static func transfer(gear:Array,loot:Array,action:String,i:int,j:int,r:bool)->bo
 		else:
 			j=space(gear,it,8 if i<8 else 0,20)
 	elif action=="equip":
-		j=space(gear,it,24,31)
+		j=30 if it.id=="Sidearm" else space(gear,it,24,36)
 		if j<0 and i>=100 and loot.size()>=48:
 			var type_index:=TYPES.find(it.type)
 			if type_index>=0:
@@ -148,7 +151,7 @@ func accepts(i:int,j:int)->bool:
 	if item(i).is_empty():
 		return false
 	if j<0:
-		return not menu and i<24 and item(i).type=="medical"
+		return not menu and (i<24 or i in Armory.POCKETS) and item(i).type=="medical"
 	return transfer(bag.duplicate(true),other.duplicate(true),"move",i,j,rotated)
 
 func setup(context,is_menu:=false):
@@ -218,6 +221,10 @@ func setup(context,is_menu:=false):
 	visible=false
 
 func exit_grid():
+	for child in get_children():
+		if child is AcceptDialog:
+			child.hide()
+	popup.hide()
 	if menu:
 		visible=false
 		host._show_character()
@@ -247,6 +254,12 @@ func populate(i:int):
 		return
 	popup.add_item("Inspect",0)
 	popup.add_item("Transfer",5)
+	if it.type in ["loose","empty_mag","ammunition"] and (menu or i<100):
+		popup.add_item("Pack magazine",6)
+	if it.type=="weapon":
+		popup.add_item("Mod" if menu else "Inspect build",7)
+	if menu and it.type in ["weapon","armor","helmet","pack","rig","ear","eyes","mask"] and not it.has("policy") and not it.get("issued",false):
+		popup.add_item("Insure    %d"%GameManager.premium(it),8)
 	if TYPES.has(it.type):
 		popup.add_item("Equip",3)
 	if (not menu and i<100 and it.type in ["medical","ammunition","ordnance"]) or (it.type=="weapon" and (menu or i in Armory.WEAPONS)):
@@ -260,12 +273,18 @@ func context_action(id):
 	var it:=item(current)
 	if it.is_empty():
 		return
-	if id==0:
+	if id==7:
+		build_panel.call_deferred()
+	elif id==8:
+		service("insure")
+	elif id==0:
 		info.text=Armory.description(it)
 	else:
-		act(["","use","unload","equip","discard","quick"][id],current)
+		act(["","use","unload","equip","discard","quick","pack"][id],current)
 
 static func bench(gear:Array,stash:Array,action:String,i:int)->bool:
+	if action=="pack":
+		return Armory.pack_magazine(gear,stash,i)
 	var src:=gear if i<100 else stash
 	var k:=i if i<100 else i-100
 	if k<0 or k>=src.size() or not Armory.specs.has(src[k].get("id","")):
@@ -281,15 +300,16 @@ static func bench(gear:Array,stash:Array,action:String,i:int)->bool:
 		return true
 	if action=="use":
 		for source in [stash,gear]:
-			for slot in (source.size() if source.size()!=31 else 24):
+			for slot in (source.size() if source.size()!=Armory.SIZE else Armory.carried(gear)):
 				if Armory.load_magazine(w,source,slot):
 					return true
 	return false
 
 func act(action,i,j:=-1):
+	AudioManager.ui_sound(2)
 	if menu:
 		var changed:bool
-		if action in ["use","unload"]:
+		if action in ["use","unload","pack"]:
 			changed=bench(bag,other,action,i)
 		else:
 			changed=transfer(bag,other,action,i,j,rotated)
@@ -357,8 +377,8 @@ func cell(grid,i,label:String,width:=100):
 		FieldArt.decorate(button,entry,56)
 		button.tooltip_text=Armory.description(entry)
 		button.text=""
-		if i>=24 and i<31:
-			button.text=SLOTS[i-24]
+		if i>=24 and i<36:
+			button.text=SLOTS[i-24]+(" ◆" if entry.has("policy") else "")
 		elif i<8 and "  " in label:
 			button.text=label.get_slice("  ",0)
 		if entry.quantity>1:
@@ -375,6 +395,10 @@ func tray(parent:VBoxContainer,title:String,arr:Array,first:int,limit:int,cols:i
 	area.custom_minimum_size=Vector2(step.x*cols,step.y*ceili(float(limit-first)/cols))
 	parent.add_child(area)
 	var hotkey:=4
+	if first==36:
+		for k in 8:
+			if bag[k].get("type","") in ["medical","ordnance"]:
+				hotkey+=1
 	for pass_id in 2:
 		for i in range(first,limit):
 			var it:Dictionary=arr[i]
@@ -400,13 +424,21 @@ func tray(parent:VBoxContainer,title:String,arr:Array,first:int,limit:int,cols:i
 				button.add_theme_stylebox_override("normal",box)
 				continue
 			var badge:=""
-			if base==0 and i<8 and it.type in ["medical","ordnance"] and hotkey<=9:
+			if base==0 and (i<8 or i in Armory.POCKETS) and it.type in ["medical","ordnance"] and hotkey<=9:
 				badge=str(hotkey)
 				hotkey+=1
-			elif it.type=="ammunition":
+			elif it.type in ["ammunition","loose"]:
 				badge=str(Armory.count(it))
 			elif it.quantity>1:
 				badge="×%d"%int(it.quantity)
+			if it.type=="empty_mag":
+				badge="EMPTY"
+			elif it.type=="loose":
+				badge+=" •"
+			if it.get("fir",false):
+				badge+=" ✓"
+			if it.has("policy"):
+				badge+=" ◆"
 			var label:String=it.name if side.x>=145 and side.y<90 else ""
 			if it.type=="ammunition" and not label.is_empty():
 				label=Armory.AMMO_NAMES[it.id]
@@ -438,21 +470,22 @@ func refresh():
 	info.text="Drag to move    R rotate    Ctrl + click transfer    Alt + click equip    Right click actions    "+("Delete discard" if menu else "Delete drop")
 	var column:=VBoxContainer.new()
 	body.add_child(column)
-	tray(column,"RIG   /   QUICK ACCESS",bag,0,8,4,0,Vector2(88,66))
-	tray(column,"BACKPACK",bag,8,20,4,0,Vector2(88,66))
-	tray(column,"SECURE   /   KEPT ON DEATH",bag,20,24,4,0,Vector2(88,66))
+	tray(column,"RIG   /   QUICK ACCESS",bag,0,8,4,0,Vector2(73,54))
+	tray(column,"POCKETS",bag,36,40,4,0,Vector2(73,54))
+	tray(column,"BACKPACK",bag,8,20,4,0,Vector2(73,54))
+	tray(column,"SECURE   /   KEPT ON DEATH",bag,20,24,4,0,Vector2(73,54))
 	var grid:GridContainer
 	if page==0:
-		grid=section("EQUIPPED",1)
-		for i in 7:
-			cell(grid,i+24,SLOTS[i],179)
+		grid=section("EQUIPPED",2)
+		for i in [7,2,8,10,9,3,0,1,6,11,4,5]:
+			cell(grid,i+24,SLOTS[i],147)
 		var storage:=VBoxContainer.new()
 		body.add_child(storage)
 		if menu:
-			tray(storage,"STASH",other,0,other.size(),6,100,Vector2(93,62))
+			tray(storage,"STASH",other,0,other.size(),6,100,Vector2(83,56))
 		elif other.is_empty():
 			var tip:=Label.new()
-			tip.text="FIELD NOTES\n\nF    Search or operate a door\nT    Flashlight    /    L    Laser\nR    Reload    /    Alt + R    Check\n\nExit    "+("Northwest" if NetworkManager.location else "Northeast")+"\nHold still under the green light for 4s."
+			tip.text="FIELD NOTES\n\nF    Interact    /    Scroll    Choose\nT    Flashlight    /    L    Laser\nR    Reload    /    Alt + R    Check\nV    Melee    /    Space    Breach\n\nExit    "+("Northwest" if NetworkManager.location else "Northeast")+"\nHold still under the green light for 4s."
 			storage.add_child(tip)
 		else:
 			tray(storage,container_title,other,0,other.size(),3,100,Vector2(170,68))
@@ -467,3 +500,44 @@ func refresh():
 			var label:=Label.new()
 			label.text=q.name+"\n"+q.description+"\n"+("Carried" if bag.any(func(it):return it.get("id","")==q.item_id) else "Find objective")
 			grid.add_child(label)
+
+func service(action:String,part:=""):
+	if GameManager.workshop(action,current,part):
+		NetworkManager.mirror(action,part,"",current)
+		refresh()
+		host._update_money()
+		info.text="Policy active. Unrecovered gear returns after 90 seconds." if action=="insure" else Armory.description(item(current))
+	else:
+		info.text="Insufficient funds or missing part. Check Rook's stock."
+
+func build_panel():
+	var w:=item(current)
+	if w.get("type","")!="weapon":
+		return
+	var dlg:=AcceptDialog.new()
+	dlg.theme=FieldArt.skin()
+	dlg.title=w.name+"    /    Workbench"
+	add_child(dlg)
+	var box:=VBoxContainer.new()
+	box.custom_minimum_size=Vector2(475,375)
+	box.add_child(FieldArt.picture(w.id,112))
+	var stats:=Armory.stats(w)
+	var label:=Label.new()
+	label.text="Ergo %d     Recoil %d%%     Reload %.2fs     Length +%.0f cm"%[stats.ergo,roundi(stats.recoil*100),2.1*stats.handling,stats.length*100]
+	box.add_child(label)
+	for part in ["suppressor","barrel","handguard","stock","grip","device"]:
+		var btn:=Button.new()
+		var installed:bool=part in w.get("mods",["device"])
+		btn.text=("REMOVE     " if installed else "INSTALL     ")+LootDatabase.ITEMS[part].name
+		btn.disabled=not menu or (not installed and not GameManager.stash.contains(part))
+		btn.custom_minimum_size.y=30
+		btn.pressed.connect(func():
+			service("mod",part)
+			dlg.hide()
+			build_panel.call_deferred())
+		box.add_child(btn)
+	dlg.add_child(box)
+	dlg.visibility_changed.connect(func():
+		if not dlg.visible:
+			dlg.queue_free())
+	dlg.popup_centered(Vector2i(516,444))

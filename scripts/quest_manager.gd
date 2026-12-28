@@ -7,7 +7,7 @@ const POINTS = {"manifest":[Vector3(10,0,-12),Vector3(18,0,-6),Vector3(8,0,-8)],
 "sutures":[Vector3(2,0,-6),Vector3(-2,0,1),Vector3(5,0,8)],
 "tool_crate":[Vector3(2,0,10),Vector3(14,0,8),Vector3(-4,0,-9)]}
 
-func objectives(profiles: Array) -> Dictionary:
+func objectives(profiles: Array,rng:=RandomNumberGenerator.new()) -> Dictionary:
 	var result := {}
 	for p in profiles:
 		for id in p.active:
@@ -18,8 +18,8 @@ func objectives(profiles: Array) -> Dictionary:
 				continue
 			var held := false
 			for item in p.stash + p.gear:
-				if item.get("id","") == key:
+				if item.get("id","") == key and item.get("fir",true):
 					held = true
 			if not held:
-				result[key] = POINTS[id].pick_random()
+				result[key] = POINTS[id][rng.randi_range(0,POINTS[id].size()-1)]
 	return result

@@ -1,5 +1,5 @@
 shader_type canvas_item;
-uniform vec4 obstacles[48];
+uniform vec4 obstacles[80];
 uniform int count;
 uniform vec2 eye;
 uniform vec2 center;
@@ -9,6 +9,8 @@ uniform float stress;
 uniform sampler2D screen : hint_screen_texture, filter_linear, repeat_disable;
 uniform vec2 facing;
 uniform bool torch;
+uniform sampler2D memory_map : filter_linear,repeat_disable;
+uniform float trauma;
 float luma(vec3 c){return dot(c,vec3(.299,.587,.114));}
 void fragment(){
 	vec2 dest = center + (UV-0.5)*span;
@@ -30,6 +32,8 @@ void fragment(){
 	float edge=smoothstep(.22,.71,length(UV-.5));
 	vec2 px=SCREEN_PIXEL_SIZE*1.1;
 	vec3 color=texture(screen,SCREEN_UV).rgb;
+	vec3 blurred=(texture(screen,SCREEN_UV+px*3.).rgb+texture(screen,SCREEN_UV-px*3.).rgb)*.5;
+	color=mix(color,blurred,trauma*(.21+edge*.65));
 	float gx=luma(texture(screen,SCREEN_UV+vec2(px.x,0.)).rgb)-luma(texture(screen,SCREEN_UV-vec2(px.x,0.)).rgb);
 	float gy=luma(texture(screen,SCREEN_UV+vec2(0.,px.y)).rgb)-luma(texture(screen,SCREEN_UV-vec2(0.,px.y)).rgb);
 	float ink=smoothstep(.165,.52,length(vec2(gx,gy)));
@@ -43,5 +47,7 @@ void fragment(){
 	color+=grain*.017;
 	color=mix(color,vec3(luma(color)*.65),stress*(.16+edge*.72));
 	color=mix(color,vec3(.34,.025,.01),pain*edge*.78);
-	COLOR=vec4(mix(color,vec3(.016,.017,.016),darkness),1.);
+	float recall=texture(memory_map,(dest+vec2(22.,17.))/vec2(58.,44.)).r;
+	vec3 fog=mix(vec3(.048,.052,.054)+color*.065,vec3(.065,.071,.074)+vec3(luma(color))*.32,recall);
+	COLOR=vec4(mix(color*(1.-trauma*edge*.68),fog,darkness),1.);
 }

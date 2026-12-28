@@ -97,7 +97,10 @@ static func crate(root: Node3D,p: Vector3,kind: String,pose:Array=[]) -> Node3D:
 	root.add_child(body)
 	body.position = p
 	contact(body,Vector3(0,.072,.05),1.85,1.35)
-	if kind.begins_with("quest_"):
+	if kind=="ground":
+		part(body,Vector3(0,.14,0),Vector3(.58,.14,.41),"534f38",false,true)
+		part(body,Vector3(0,.285,0),Vector3(.32,.021,.12),"cbc091")
+	elif kind.begins_with("quest_"):
 		part(body,Vector3(0,.15,0),Vector3(.68,.28,.48),"92845c",true)
 		part(body,Vector3(0,.31,0),Vector3(.72,.055,.5),"cab880")
 		part(body,Vector3(0,.17,0),Vector3(.12,.35,.525),"81412b")
@@ -158,7 +161,7 @@ static func warehouse(root: Node3D):
 	for x in [-5,5]:
 		for z in range(-15,16,2):
 			part(root,Vector3(x,.011,z),Vector3(.09,.01,1.4),"b0904b")
-	for spec in [[0,-16,42,.4],[-17.5,16,7,.4],[0,16,20,.4],[17.5,16,7,.4],[-21,21,.4,10],[21,21,.4,10],[0,26,42,.4],[-21,0,.4,32],[21,0,.4,32]]:
+	for spec in [[0,-16,42,.4],[-17.5,16,7,.4],[0,16,20,.4],[17.5,16,7,.4],[-21,21,.4,10],[21,21,.4,10],[0,26,42,.4],[-21,0,.4,32],[21,-12,.4,8],[21,0,.4,9],[21,12,.4,8]]:
 		wall(root,spec)
 	for x in [-7,7]:
 		for z in [-11,0,11]:

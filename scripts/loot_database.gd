@@ -10,7 +10,11 @@ func make_item(item_id: String, quantity: int = 1) -> Dictionary:
 		return {}
 	var item: Dictionary = ITEMS[item_id].duplicate(true)
 	item["id"] = item_id
+	item.fir=false
+	if item.type=="loose":
+		item.rounds=preload("res://scripts/armory.gd").capacity(item_id.replace("loose_","ammo_"))
 	if item.type=="weapon":
+		item.mods=["device"]
 		item.rounds=preload("res://data/ammo.tres").records[item_id][3]
 	item["quantity"] = maxi(quantity, 1)
 	return item
@@ -26,6 +30,7 @@ func roll_container(container_type: String, rng: RandomNumberGenerator) -> Array
 		var entry: Dictionary = _weighted_entry(table, rng)
 		var item := make_item(entry.id, rng.randi_range(entry.min, entry.max))
 		if not item.is_empty():
+			item.fir=true
 			result.append(item)
 	return result
 

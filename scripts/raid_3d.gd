@@ -3,6 +3,7 @@ const Art = preload("res://scripts/industrial.gd")
 const Armory=preload("res://scripts/armory.gd")
 const Actor = preload("res://scripts/player_3d.gd")
 const Grid = preload("res://scripts/field_grid.gd")
+const Outcome=preload("res://scripts/raid_outcome.gd")
 const Brain = preload("res://scripts/brain.gd")
 var Ammo = preload("res://data/ammo.tres").records
 var actors := {}
@@ -11,6 +12,11 @@ var doors := []
 var open_doors:=[]
 var lights := []
 var grid := AStarGrid2D.new()
+const Impact=preload('res://scripts/impact.gd')
+const Actions=preload("res://scripts/context_actions.gd")
+var hud:=preload("res://scripts/ui/raid_hud.gd").new()
+var remote_options:Array=[]
+var chime_at:=0.0
 var ui: Grid = preload("res://scenes/field_grid.tscn").instantiate()
 var camera := Camera3D.new()
 var sight := ShaderMaterial.new()
@@ -30,6 +36,8 @@ var look:=Vector3.ZERO
 var aim_zoom:=0.0
 var ignore_trigger:=false
 var elapsed:=0.0
+var factory:=preload("res://scripts/factory.gd").new()
+var fog:=preload("res://scripts/fog_memory.gd").new()
 var power := true
 var switch_at := Vector3(-8,0,3)
 var blocks := PackedVector4Array()
@@ -48,9 +56,14 @@ func _ready():
 	if NetworkManager.location:
 		evac = Vector3(-17,0,-12)
 	Art.warehouse(self)
+	factory.build(self)
 	AudioManager.start(self)
 	for x in [-14,14]:
 		var door := Art.solid(self,Vector3(x,1.2,0),Vector3(2,.0+2.4,.24),4)
+		door.set_meta("locked",true)
+		door.set_meta("key_id","west_key" if x<0 else "east_key")
+		door.set_meta("breachable",x<0)
+		door.set_meta("surface","wood" if x<0 else "steel")
 		Art.door_leaf(door)
 		var swung:=Node3D.new()
 		add_child(swung)
@@ -73,33 +86,28 @@ func _ready():
 	sight.shader = preload("res://shaders/sight.gdshader")
 	mask.material = sight
 	add_child(mask)
+	add_child(hud)
 	add_child(ui)
 	ui.setup(self)
 	rebuild()
 	if multiplayer.is_server():
 		if NetworkManager.pending.is_empty():
 			NetworkManager.pending = GameManager.profile()
-		spawn(1,Vector3(-13,0,12),"Operator",NetworkManager.pending)
-		var profiles := [NetworkManager.pending]
+		var plan:=NetworkManager.raid_plan
+		if plan.is_empty():
+			plan=NetworkManager.Plan.create([NetworkManager.pending],NetworkManager.practice)
+		rng.seed=plan.seed
+		spawn(1,plan.spawn,"Operator",NetworkManager.pending)
 		if NetworkManager.guest:
-			profiles.append(NetworkManager.guest_profile)
-			spawn(NetworkManager.guest,Vector3(-11,0,12),"Operator",NetworkManager.guest_profile)
-		for p in [Vector3(-10,0,9),Vector3(-16,0,4),Vector3(-12,0,-7),Vector3(-4,0,6),Vector3(2,0,2),Vector3(3,0,-8),Vector3(13,0,6),Vector3(9,0,-9),Vector3(17,0,-5)]:
-			var kind = ["weapon_crate","duffle","toolbox","filing_cabinet"][sequence%4]
-			add_box(p,kind,LootDatabase.roll_container(kind,rng))
-		var goals := QuestManager.objectives(profiles)
-		for id in goals:
-			add_box(goals[id],id,[LootDatabase.make_item(id)])
-		if NetworkManager.practice!=2:
-			var zones := [Vector3(-14,0,-6),Vector3(-2,0,-6),Vector3(12,0,10),Vector3(14,0,-6),Vector3(2,0,6)]
-			zones.shuffle()
-			for i in 4:
-				spawn(-i-1,zones[i]+Vector3.RIGHT*randf_range(-1,1),"PMC" if i==0 else "Scav")
-			spawn(-5,Vector3(5,0,21),"Raider")
-			if rng.randf()<.17:
-				for i in 3:
-					spawn(-10-i,zones[4]+Vector3.RIGHT*(i-1),"Boss" if i==1 else "Guard")
-				sound(zones[4],"boss",20)
+			spawn(NetworkManager.guest,plan.spawn+Vector3.RIGHT*1.6,"Operator",NetworkManager.guest_profile)
+		for loot in plan.loot:
+			add_box(loot[0],loot[1],loot[2])
+		var bot:=-1
+		for patrol in plan.patrols:
+			spawn(bot,patrol[0],patrol[1])
+			if patrol[1]=="Boss":
+				sound(patrol[0],"boss",20,bot)
+			bot-=1
 	else:
 		mask.color = Color.BLACK
 	player = actors.get(local)
@@ -153,7 +161,7 @@ func setup_lights():
 	Art.part(self,evac+Vector3(0,1.7,-1.7),Vector3(.33,.22,.33),"68aa68",false,true,true)
 
 func rebuild():
-	grid.region = Rect2i(-42,-32,85,85)
+	grid.region = Rect2i(-42,-32,111,85)
 	grid.cell_size = Vector2(.5,.5)
 	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	grid.update()
@@ -169,9 +177,11 @@ func rebuild():
 				for z in range(ceili((a.z-.35)*2),floori((b.z+.35)*2)+1):
 					if grid.is_in_bounds(x,z):
 						grid.set_point_solid(Vector2i(x,z))
-	sight.set_shader_parameter("count",blocks.size())
+	grid.fill_solid_region(Rect2i(-12,6,5,13))
+	grid.fill_solid_region(Rect2i(8,-15,5,13))
+	sight.set_shader_parameter("count",mini(blocks.size(),80))
 	var padded := blocks.duplicate()
-	padded.resize(48)
+	padded.resize(80)
 	sight.set_shader_parameter("obstacles",padded)
 
 func spawn(id:int,p:Vector3,role:String,data:Dictionary={}):
@@ -182,7 +192,7 @@ func spawn(id:int,p:Vector3,role:String,data:Dictionary={}):
 	a.profile = data
 	a.bag = data.get("gear",[]).duplicate(true)
 	if a.bag.is_empty():
-		a.bag.resize(31)
+		a.bag.resize(Armory.SIZE)
 		a.bag.fill({})
 		a.bag[24] = LootDatabase.make_item("Scout" if role=="Scav" else "Rifleman")
 		if role!="Scav":
@@ -197,6 +207,7 @@ func spawn(id:int,p:Vector3,role:String,data:Dictionary={}):
 			var w:Dictionary=a.bag[chosen]
 			if Armory.count(w)==0:
 				Armory.load_magazine(w,a.bag,Armory.ammo_slot(a.bag,w))
+	Outcome.init_actor(a)
 	a.destination = p
 	actors[id] = a
 	a.update_gear()
@@ -213,7 +224,7 @@ func add_box(pos: Vector3,kind: String,items: Array,pose:Array=[]):
 	var mesh := Art.crate(self,pos,kind,pose)
 	crates[sequence] = {"mesh":mesh,"kind":kind,"items":items,"pos":pos,"pose":pose}
 
-func ray(a: Vector3,b: Vector3,mask:=5,exclude:Array[RID]=[]) -> Dictionary:
+func ray(a: Vector3,b: Vector3,mask:=13,exclude:Array[RID]=[]) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a,b,mask,exclude))
 
 func clear(a:Vector3,b:Vector3) -> bool:
@@ -249,7 +260,12 @@ func _physics_process(dt:float):
 				resolve(a,false)
 				continue
 			if id<0:
-				Brain.update(self,a,dt)
+				if a.stunned>0:
+					a.flags=0
+					a.velocity=a.impulse
+					a.impulse=a.impulse.move_toward(Vector3.ZERO,dt*22)
+				else:
+					Brain.update(self,a,dt)
 			elif Time.get_ticks_msec()-a.last_input>450:
 				a.flags=0
 				a.input=Vector2.ZERO
@@ -266,6 +282,7 @@ func _physics_process(dt:float):
 					if a.active and clear(bomb.end,a.eye()):
 						var amount := int(170-35*bomb.end.distance_to(a.eye()))
 						if amount>0:
+							a.concussion=5.0
 							a.wound(1,amount)
 							if not a.active:
 								resolve(a,false)
@@ -284,11 +301,24 @@ func _physics_process(dt:float):
 	for a in actors.values():
 		a.animate(dt)
 	if player:
+		var under:=factory.cutaway(player.position,dt)
+		if under:
+			for agent in actors.values():
+				if agent!=player and agent.position.y>2.85:
+					agent.visible=false
+		fog.update(self,player,dt)
+		for crate in crates.values():
+			if crate.pos.y>2 and (multiplayer.is_server() or crate.has("known")):
+				crate.mesh.visible=not under and (multiplayer.is_server() or crate.known)
 		var aim:=Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not ui.visible
-		aim_zoom=lerpf(aim_zoom,float(aim),1-exp(-dt*9))
+		var ergonomics:Dictionary=Armory.stats(player.bag[player.selected])
+		var shock:=clampf(player.concussion*.4,0,1)
+		aim_zoom=lerpf(aim_zoom,float(aim),1-exp(-dt*9/ergonomics.handling))
 		camera.size=9.55+aim_zoom*1.35
 		var goal:Vector3=player.position+Vector3.UP*24+look*(2.15+aim_zoom*2.9)
-		camera.position=camera.position.lerp(goal,1-exp(-dt*11))
+		goal+=Vector3(sin(elapsed*7.7),0,cos(elapsed*5.2))*.135*shock
+		camera.position=camera.position.lerp(goal,1-exp(-dt*11/ergonomics.handling))
+		sight.set_shader_parameter("trauma",clampf(shock+player.pain*.6+maxf(0,40-player.limbs[1])*.016,0,1))
 		var size := get_viewport().get_visible_rect().size
 		sight.set_shader_parameter("span",size*camera.size/size.y)
 		sight.set_shader_parameter("center",Vector2(camera.position.x,camera.position.z))
@@ -299,6 +329,13 @@ func _physics_process(dt:float):
 		sight.set_shader_parameter("torch",player.lamp and player.busy<=0)
 		$Ears.position=player.position+Vector3.UP*1.35
 		AudioManager.listen(player,dt)
+		hud.update(self,player,Actions.options(self,player) if multiplayer.is_server() else remote_options)
+		if player.active and elapsed>chime_at:
+			for c in crates.values():
+				if c.kind.begins_with("quest_") and c.mesh.visible and player.position.distance_to(c.pos)<3.9 and clear(player.eye(),c.pos+Vector3.UP*.4):
+					AudioManager.play(c.pos,"quest")
+					chime_at=elapsed+2.7
+					break
 	for light in lights:
 		light.light_energy = (3.7 if randf()>.003 else .6) if power else 0
 	beacon.light_energy=3+sin(Time.get_ticks_msec()*(.018 if player and player.job=="extract" else .006))*2
@@ -316,6 +353,9 @@ func read_input():
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			ignore_trigger=false
 		aim_point = Vector3(cursor.x,1.25,cursor.z)
+		var walkable:=ray(cursor,cursor+Vector3.DOWN*35,8)
+		if not walkable.is_empty() and factory.alpha>.5:
+			aim_point.y=walkable.position.y+1.25
 		flags = int(Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not ignore_trigger)+2*int(Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))+4*int(Input.is_key_pressed(KEY_SHIFT))+8*int(Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_C))+16*int(Input.is_key_pressed(KEY_Q))+32*int(Input.is_key_pressed(KEY_E))
 	if local==1:
 		control(local,move,aim_point,flags)
@@ -354,9 +394,14 @@ func _input(e):
 			return
 		if e.keycode>=KEY_1 and e.keycode<=KEY_9:
 			send("slot",e.keycode-KEY_1)
-		var commands := {KEY_L:"laser",KEY_T:"light",KEY_F:"interact",KEY_SPACE:"kick",KEY_G:"grenade",KEY_B:"mode",KEY_R:"check" if e.alt_pressed else ("emergency" if e.shift_pressed else "reload")}
+		if e.keycode==KEY_F and not hud.rows.is_empty():
+			var selected:Array=hud.rows[hud.cursor]
+			send("context_"+str(selected[1]),selected[2])
+		var commands := {KEY_L:"laser",KEY_T:"light",KEY_V:"melee",KEY_SPACE:"kick",KEY_G:"grenade",KEY_B:"mode",KEY_R:"check" if e.alt_pressed else ("emergency" if e.shift_pressed else "reload")}
 		if commands.has(e.keycode):
 			send(commands[e.keycode])
+	if e is InputEventMouseButton and e.pressed and not ui.visible and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+		hud.scroll(1 if e.button_index==MOUSE_BUTTON_WHEEL_DOWN else -1)
 	if e is InputEventMouseButton and e.pressed and e.button_index==1 and not ui.visible:
 		ignore_trigger=false
 		send("shot")
@@ -384,55 +429,31 @@ func apply_order(id:int,action:String,i:int,j:int,r:bool):
 		resolve(a,false)
 		return
 	if a.busy>0:
-		if a.job=="search" and action in ["shot","interact"]:
+		if a.job=="search" and action=="shot":
 			a.busy=0
 			a.job=""
 		elif a.job!="extract":
 			return
+	if action.begins_with("context_"):
+		Actions.execute(self,a,action.trim_prefix("context_"),i)
+		return
 	match action:
+		"melee":
+			if a.cooldown<=0:
+				start(a,"melee",.34)
 		"shot": a.trigger_wait=.105
 		"laser": a.laser=not a.laser
 		"mode":
-			if a.weapon_id in ["","Breacher"]:
+			if a.weapon_id in ["","Breacher","Sidearm"]:
 				return
 			a.automatic=not a.automatic
 			sound(a.position,"empty",2)
 		"light": a.lamp=not a.lamp
-		"interact","kick":
-			for d in doors:
-				if a.eye().distance_to(d.position)<2.1 and not d.has_meta("breached"):
-					if action=="kick":
-						if d.visible:
-							start(a,"breach",.48,doors.find(d))
-						return
-					if d.collision_layer==0:
-						for body in actors.values():
-							if body.active and body.eye().distance_to(d.position)<1.36:
-								return
-					toggle(d)
-					sound(d.position,"door",8,a.peer)
+		"kick":
+			for row in Actions.options(self,a):
+				if row[1]=="breach":
+					Actions.execute(self,a,"breach",row[2])
 					return
-			if action=="kick":
-				return
-			if a.position.distance_to(switch_at)<1.6:
-				power=not power
-				sound(a.position,"empty",4)
-				return
-			var closest:=-1
-			var dist:=INF
-			for key in crates:
-				if near(a,key):
-					var d:float=a.position.distance_to(crates[key].pos)
-					if d<dist and crates[key].items.any(func(it):return not it.is_empty()):
-						closest=key
-						dist=d
-			if closest>=0:
-				if crates[closest].mesh.has_meta("unlatched"):
-					a.opened=closest
-				else:
-					start(a,"search",2.1,closest)
-				return
-			a.laser=not a.laser
 		"check":
 			var w: Dictionary=a.bag[a.selected]
 			if Ammo.has(w.get("id","")):
@@ -443,7 +464,7 @@ func apply_order(id:int,action:String,i:int,j:int,r:bool):
 				var spec: Array=Ammo[w.id]
 				var slot := Armory.ammo_slot(a.bag,w)
 				if slot>=0 and w.get("rounds",spec[3])<spec[3]:
-					start(a,action,1.1 if action=="emergency" else 2.1,slot)
+					start(a,action,(1.1 if action=="emergency" else 2.1)*Armory.stats(w).handling,slot)
 				elif slot<0:
 					sound(a.position,"empty",2,a.peer)
 		"grenade":
@@ -459,19 +480,22 @@ func apply_order(id:int,action:String,i:int,j:int,r:bool):
 					start(a,"draw",.34)
 			elif i>=3 and i<=8:
 				var n:=3
-				for k in 8:
+				for k in range(8)+Armory.POCKETS:
 					if a.bag[k].get("type","") in ["medical","ordnance"]:
 						if i==n:
 							use(a,k,-1)
 							break
 						n+=1
+		"pack":
+			if i in Armory.carried(a.bag):
+				Armory.pack_magazine(a.bag,[],i)
 		"use": use(a,i,j)
 		"move","discard","quick","equip":
 			var items: Array=[]
 			if near(a,a.opened):
 				items=crates[a.opened].items
-			if action=="discard" and i>=0 and i<31 and not a.bag[i].is_empty():
-				add_box(a.position,"duffle",[a.bag[i]])
+			if action=="discard" and i>=0 and i<Armory.SIZE and not a.bag[i].is_empty():
+				add_box(a.position,"ground",[a.bag[i]])
 				a.bag[i]={}
 			else:
 				Grid.transfer(a.bag,items,action,i,j,r)
@@ -480,7 +504,7 @@ func apply_order(id:int,action:String,i:int,j:int,r:bool):
 				if chosen>=0:
 					a.selected=chosen
 		"unload":
-			if i>=0 and i<31 and Ammo.has(a.bag[i].get("id","")):
+			if i>=0 and i<Armory.SIZE and Ammo.has(a.bag[i].get("id","")):
 				var spec: Array=Ammo[a.bag[i].id]
 				var count:int=a.bag[i].get("rounds",spec[3])
 				var slot:int=Grid.space(a.bag,LootDatabase.make_item(spec[0]),0,24)
@@ -500,13 +524,13 @@ func near(a,key) -> bool:
 	return crates.has(key) and a.position.distance_to(crates[key].pos)<1.95 and clear(a.eye(),crates[key].pos+Vector3.UP*.45)
 
 func find(a,id:String) -> int:
-	for i in 24:
+	for i in Armory.carried(a.bag):
 		if a.bag[i].get("id","")==id:
 			return i
 	return -1
 
 func use(a,i:int,j:int):
-	if i<0 or i>=31 or a.bag[i].is_empty():
+	if i<0 or i>=Armory.SIZE or a.bag[i].is_empty():
 		return
 	var item:Dictionary=a.bag[i]
 	if item.type=="medical":
@@ -554,20 +578,27 @@ func complete(a):
 	var j:int=a.target
 	var w:Dictionary=a.bag[a.selected]
 	match a.job:
+		"melee","finish":
+			Actions.strike(self,a,a.job=="finish")
 		"breach":
 			var d:StaticBody3D=doors[i]
 			if d.visible and a.eye().distance_to(d.position)<2.15:
 				d.set_meta("breached",true)
+				d.set_meta("locked",false)
 				toggle(d)
+				Actions.knockdown(self,d,a)
 				sound(d.position,"blast",24,a.peer)
 		"search":
 			if near(a,i):
-				if crates[i].kind.begins_with("quest_"):
+				if crates[i].kind.begins_with("quest_") or crates[i].kind=="ground":
 					var slot:=Grid.space(a.bag,crates[i].items[0],0,24)
 					if slot>=0:
 						a.bag[slot]=crates[i].items[0]
+						Actions.message(a,"Recovered  ·  "+a.bag[slot].name)
 						crates[i].mesh.queue_free()
 						crates.erase(i)
+					else:
+						Actions.message(a,"Bag full")
 				else:
 					Art.searched(crates[i].mesh)
 					a.opened=i
@@ -590,7 +621,8 @@ func complete(a):
 			var hit:=ray(a.eye(),end)
 			end=hit.get("position",end)
 			end=end.move_toward(a.eye(),.2)
-			end.y=.2
+			var ground:=ray(end+Vector3.UP*.4,end+Vector3.DOWN*7,9)
+			end.y=ground.get("position",Vector3.ZERO).y+.2
 			charges.append({"start":a.eye(),"end":end,"time":1.6,"mesh":Art.part(self,a.eye(),Vector3(.2,.13,.2),"545438",true,true)})
 			consume(a,i)
 		"extract": resolve(a,true)
@@ -600,6 +632,9 @@ func simulate(a,dt):
 	a.cooldown=maxf(0,a.cooldown-dt)
 	a.recoil=move_toward(a.recoil,0,dt*.175)
 	a.stagger=maxf(0,a.stagger-dt)
+	a.stunned=maxf(0,a.stunned-dt)
+	a.note_left=maxf(0,a.note_left-dt)
+	a.concussion=maxf(0,a.concussion-dt)
 	a.suppression=maxf(0,a.suppression-dt*.42)
 	a.pain=maxf(0,a.pain-dt*.65)
 	if tick%120==0:
@@ -614,7 +649,8 @@ func simulate(a,dt):
 			sound(a.position,"breath",3,a.peer)
 		var offset:Vector3=a.aim-a.position
 		if Vector2(offset.x,offset.z).length()>.1:
-			a.rotation.y=atan2(-offset.x,-offset.z)
+			var sway:float=.0045*Armory.stats(a.bag[a.selected]).handling*(1.0+a.concussion*.43+(1-a.stamina)*2)
+			a.rotation.y=atan2(-offset.x,-offset.z)+sin(elapsed*2.35)*sway
 		a.sneaking=bool(a.flags&8)
 		var lean:=.48*(int(bool(a.flags&32))-int(bool(a.flags&16)))
 		var origin:Vector3=a.position+Vector3.UP*1.25
@@ -628,6 +664,8 @@ func simulate(a,dt):
 		if a.stamina<.23 and tick%78==0:
 			sound(a.position,"breath",4,a.peer)
 		var speed:=1.22 if a.sneaking else (5.45 if sprint else (1.72 if a.flags&2 else 2.62))
+		if a.winded:
+			speed*=.76
 		if a.busy>0:
 			speed*=.52
 		if a.wounds[5]=="Fracture" or a.wounds[6]=="Fracture":
@@ -635,7 +673,7 @@ func simulate(a,dt):
 		if a.stagger>0:
 			speed*=.65
 		a.velocity=a.velocity.move_toward(Vector3(a.input.x,0,a.input.y)*speed,dt*(26 if not sprint else 16))
-		if a.position.distance_to(evac)<1.8 and a.velocity.is_zero_approx() and a.opened<0:
+		if a.position.distance_to(evac)<1.8 and Vector2(a.velocity.x,a.velocity.z).is_zero_approx() and a.opened<0:
 			if a.busy<=0:
 				start(a,"extract",4)
 			if tick%45==0:
@@ -645,6 +683,7 @@ func simulate(a,dt):
 			a.job=""
 		if not near(a,a.opened):
 			a.opened=-1
+	a.velocity.y=-2.7 if not a.is_on_floor() else -.05
 	var before:Vector3=a.position
 	a.move_and_slide()
 	a.travel=(a.position-before)/dt
@@ -660,6 +699,8 @@ func simulate(a,dt):
 		sound(a.position,"step/%s/%s/%s"%[surface,a.role,gait],a.velocity.length()*2,a.peer)
 		if surface=="brush":
 			sound(a.position,"brush/brush/"+a.role,7,a.peer)
+		if surface=="glass":
+			sound(a.position,"glass",7.5 if a.sneaking else 12.0,a.peer)
 	if a.job=="search" and not near(a,a.source):
 		a.busy=0
 		a.job=""
@@ -696,14 +737,19 @@ func fire(a):
 		return
 	w.rounds-=1
 	a.shot_index+=1
-	sound(a.position,"carbine" if w.id=="Scout" else ("rifle" if spec[5]==1 else "shotgun"),31,a.peer)
+	var stats:=Armory.stats(w)
+	var effect:="carbine" if w.id in ["Scout","Sidearm"] else ("rifle" if spec[5]==1 else "shotgun")
+	sound(a.position,"quiet" if stats.quiet else effect,11 if stats.quiet else 36,a.peer)
+	if player and sees(player,a):
+		Impact.eject(self,a.eye(),a.basis.x)
 	var landing:Vector3=a.position+a.basis.x*randf_range(.4,1)
 	var obstruction:=ray(a.eye(),landing+Vector3.UP*.1)
 	if not obstruction.is_empty():
 		landing=a.position
 	get_tree().create_timer(.31).timeout.connect(drop_case.bind(landing,a.role))
 	var spread:float=(.008 if a.flags&2 else .031)+a.recoil+a.travel.length()*.008+a.suppression*.03
-	a.recoil=minf(.115,a.recoil+(.028 if w.id=="Scout" else .042))
+	a.recoil=minf(.115,a.recoil+(.028 if w.id=="Scout" else .042)*float(stats.recoil))
+	spread*=float(stats.handling)
 	if a.sneaking:
 		spread*=.7
 	if a.wounds[3]=="Fracture" or a.wounds[4]=="Fracture":
@@ -713,12 +759,22 @@ func fire(a):
 	for pellet in spec[5]:
 		var dir:Vector3=(-a.basis.z).rotated(Vector3.UP,randf_range(-spread,spread)+randf_range(-.012,.012)*spec[5])
 		var pos:Vector3=a.eye()
+		var aim:Vector3=a.memory+Vector3.UP*1.25 if a.peer<0 else a.aim
+		var distance:=Vector2(pos.x-aim.x,pos.z-aim.z).length()
+		if distance>.5:
+			dir.y=clampf((aim.y-pos.y)/distance,-1.2,1.2)
+			dir=dir.normalized()
 		var excluded:Array[RID]=[a.get_rid()]
 		var damage:float=spec[1]
 		for bounce in 3:
-			var hit:=ray(pos,pos+dir*36,7,excluded)
+			var hit:=ray(pos,pos+dir*36,15,excluded)
 			if pellet==0 and bounce==0:
-				pressure(a,pos,hit.get("position",pos+dir*36))
+				var end:Vector3=hit.get("position",pos+dir*36)
+				pressure(a,pos,end)
+				var tracer_start:=pos+dir*minf(1.15,pos.distance_to(end)*.6)
+				if player and sees(player,a):
+					Impact.trace(self,tracer_start,end)
+				events.append([tracer_start,"trace",end,0])
 			if hit.is_empty():
 				break
 			var body=hit.collider
@@ -730,6 +786,7 @@ func fire(a):
 				elif limb in [1,2] and not body.bag[27].is_empty():
 					armor=3
 				var protection:=.32 if armor>spec[2] else (.71 if armor>0 and armor==spec[2] else 1.0)
+				a.hits[body.role]=int(a.hits.get(body.role,0))+1
 				body.stagger=.124 if body.peer>0 else .19
 				body.wound(limb,int(damage*protection*(2.5 if limb==0 else 1)))
 				mark(body.position,"651e19",.42)
@@ -741,11 +798,15 @@ func fire(a):
 			if pellet==0:
 				var material:String=body.get_meta("surface","wood" if body.collision_layer==4 else "concrete")
 				sound(hit.position,"hit/"+material+"/"+a.role,10,a.peer)
+				if material!="wood":
+					Impact.sparks(self,hit.position,hit.normal)
+					events.append([hit.position,"spark",hit.normal,0])
 			mark(hit.position+hit.normal*.025,"1c1c19",.075)
-			if body.collision_layer==4:
+			if body.collision_layer==4 and body.get_meta("surface","wood")=="wood":
 				excluded.append(body.get_rid())
 				damage*=.58
 			elif absf(dir.dot(hit.normal))<.32 and randf()<.4:
+				sound(hit.position,"deflect",16,a.peer)
 				dir=dir.bounce(hit.normal)
 				damage*=.45
 			else:
@@ -754,7 +815,7 @@ func fire(a):
 
 func pressure(shooter,origin:Vector3,end:Vector3):
 	for other in actors.values():
-		if not other.active or other==shooter or (other.peer<0 and shooter.peer<0):
+		if not other.active or other==shooter or not Brain.hostile(other,shooter):
 			continue
 		var point:=Geometry3D.get_closest_point_to_segment(other.eye(),origin,end)
 		var d:float=point.distance_to(other.eye())
@@ -764,6 +825,11 @@ func pressure(shooter,origin:Vector3,end:Vector3):
 				Brain.investigate(other,origin,.65)
 
 func floor_at(pos:Vector3)->String:
+	if pos.y>.17:
+		return "steel"
+	for patch in factory.GLASS:
+		if pos.distance_squared_to(patch)<.95:
+			return "glass"
 	if pos.z>=16:
 		for bush in Art.BUSHES:
 			if pos.distance_to(bush)<1.2:
@@ -788,7 +854,7 @@ func sound(pos:Vector3,kind:String,radius:float,source:=0):
 	play_event(pos,kind)
 	events.append([pos,kind])
 	for a in actors.values():
-		if a.peer>=0 or not a.active or source<0 or a.position.distance_to(pos)>=radius:
+		if a.peer>=0 or not a.active or (actors.has(source) and not Brain.hostile(a,actors[source])) or a.position.distance_to(pos)>=radius:
 			continue
 		var reach:=radius
 		if Engine.is_in_physics_frame() and not clear(a.eye(),pos+Vector3.UP*.85):
@@ -815,44 +881,14 @@ func play_event(pos:Vector3,kind:String):
 	tween.tween_callback(wave.queue_free)
 
 func resolve(a,escaped:bool):
-	if a.state=="FINISHED":
-		return
-	a.active=false
-	a.state="FINISHED"
-	a.collision_layer=0
-	a.visible=false
-	var drops:Array=[]
-	var secured:=0
-	if a.peer<0:
-		drops=LootDatabase.roll_container("scav_body",rng)
-	for i in a.bag.size():
-		var item:Dictionary=a.bag[i]
-		if item.is_empty():
-			continue
-		if a.peer>0 and (escaped or (i>=20 and i<24)):
-			if i<24:
-				Grid.store(a.profile.stash,item)
-				secured+=int(item.quantity)
-				a.bag[i]={}
-		else:
-			drops.append(item)
-			a.bag[i]={}
-	if not escaped:
-		add_box(a.position,"scav_body",drops,[a.role,a.rotation.y,a.outfit])
-	if a.peer>0:
-		a.profile.gear=a.bag
-		a.profile.report={"result":"EXTRACTED" if escaped else "LOST IN ACTION","kills":a.kills,"shots":a.shot_index,"secured":secured}
-		if NetworkManager.practice:
-			return
-		SaveManager.write_player("host" if a.peer==1 else NetworkManager.guest_key,a.profile)
-		SaveManager.world.flags.last_exit="extracted" if escaped else "lost"
-		SaveManager.save_world()
+	Outcome.resolve(self,a,escaped)
 
 func check_end():
 	for a in actors.values():
 		if a.peer>0 and a.active:
 			return
 	ending=true
+	Outcome.settle(self)
 	if NetworkManager.guest and actors.has(NetworkManager.guest):
 		NetworkManager.guest_profile=actors[NetworkManager.guest].profile.duplicate(true)
 		NetworkManager.finish.rpc_id(NetworkManager.guest,NetworkManager.guest_profile)
@@ -883,7 +919,7 @@ func snapshot(id:int)->Dictionary:
 	for bomb in charges:
 		if clear(p.eye(),bomb.mesh.position):
 			grenades.append(bomb.mesh.position)
-	return {"actors":views,"boxes":boxes,"doors":[doors[0].visible,doors[1].visible],"breach":[doors[0].has_meta("breached"),doors[1].has_meta("breached")],"power":power,"events":fx,"active":p.active,"limbs":p.limbs,"wounds":p.wounds,"pain":p.pain,"stress":p.suppression,"grenades":grenades,"job":p.job}
+	return {"actors":views,"boxes":boxes,"choices":Actions.options(self,p),"notice":[p.note,p.note_left],"locked":[doors[0].get_meta("locked"),doors[1].get_meta("locked")],"doors":[doors[0].visible,doors[1].visible],"breach":[doors[0].has_meta("breached"),doors[1].has_meta("breached")],"power":power,"events":fx,"active":p.active,"limbs":p.limbs,"wounds":p.wounds,"pain":p.pain,"stress":p.suppression,"grenades":grenades,"job":p.job}
 
 func render_state(s:Dictionary):
 	while remote_grenades.size()<s.grenades.size():
@@ -893,6 +929,7 @@ func render_state(s:Dictionary):
 		if i<s.grenades.size():
 			remote_grenades[i].position=s.grenades[i]
 	for i in 2:
+		doors[i].set_meta("locked",s.locked[i])
 		if s.breach[i]:
 			doors[i].set_meta("breached",true)
 		if doors[i].visible!=s.doors[i]:
@@ -908,15 +945,19 @@ func render_state(s:Dictionary):
 		actors[id].display(v)
 		actors[id].visible=true
 	for k in crates:
-		crates[k].mesh.visible=s.boxes.has(k)
+		crates[k].known=s.boxes.has(k)
+		crates[k].mesh.visible=crates[k].known
 	for k in s.boxes:
 		if not crates.has(k):
 			var b=s.boxes[k]
-			crates[k]={"mesh":Art.crate(self,b[0],b[1],b[3]),"items":[],"kind":b[1]}
+			crates[k]={"mesh":Art.crate(self,b[0],b[1],b[3]),"items":[],"kind":b[1],"pos":b[0],"known":true}
 		if s.boxes[k][2]:
 			Art.searched(crates[k].mesh)
 	player=actors[local]
 	player.active=s.active
+	remote_options=s.choices
+	player.note=s.notice[0]
+	player.note_left=s.notice[1]
 	player.job=s.job
 	if not received_gear.is_empty():
 		player.bag=received_gear
@@ -930,6 +971,11 @@ func render_state(s:Dictionary):
 	for e in s.events:
 		if e.size()==2:
 			incoming_sounds.append(e)
+		elif e.size()==4:
+			if e[1]=="trace":
+				Impact.trace(self,e[0],e[2])
+			else:
+				Impact.sparks(self,e[0],e[2])
 		else:
 			Art.part(self,e[0],Vector3(e[2],e[2]*.45,e[2]),e[1],false,true)
 	update_ui(player)
@@ -953,4 +999,3 @@ func update_ui(a):
 	var items:Array=crates[a.opened].items if crates.has(a.opened) else []
 	ui.container_title=str(crates[a.opened].kind).replace("_"," ").to_upper() if crates.has(a.opened) else "SEARCH"
 	ui.sync(a.bag,items,a.limbs,a.wounds)
-

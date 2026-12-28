@@ -4,6 +4,9 @@ const Armory=preload("res://scripts/armory.gd")
 const Grid=preload("res://scripts/field_grid.gd")
 var raid_report:Dictionary={}
 var first_issue:=false
+var xp:=0
+var jobs:Array=[]
+var returns:Array=[]
 
 var LOADOUTS = preload("res://data/loadouts.tres").records
 
@@ -31,7 +34,7 @@ var station_levels: Dictionary = {"workbench": 0, "med_station": 0, "intel_desk"
 func _ready() -> void:
 	raid_inventory = InventoryModel.new(24)
 	stash = InventoryModel.new(48)
-	prepared_inventory = InventoryModel.new(31)
+	prepared_inventory = InventoryModel.new(Armory.SIZE)
 	select_world("Depot")
 
 func get_loadout() -> Dictionary:
@@ -93,7 +96,10 @@ func has_quest_item(quest_id: String) -> bool:
 	var quest: Dictionary = get_quest(quest_id)
 	if quest.is_empty():
 		return false
-	return raid_inventory.contains(quest.item_id) or stash.contains(quest.item_id)
+	for item in raid_inventory.slots+stash.slots:
+		if item.get("id","")==quest.item_id and item.get("fir",false):
+			return true
+	return false
 
 func reset_raid() -> void:
 	collected_items.clear()
@@ -226,12 +232,12 @@ func turn_in_quest(quest_id: String) -> bool:
 	var quest: Dictionary = get_quest(quest_id)
 	var item_index := -1
 	for slot in stash.slots.size():
-		if stash.get_item(slot).get("id", "") == quest.item_id:
+		if stash.get_item(slot).get("id", "") == quest.item_id and stash.get_item(slot).get("fir",false):
 			item_index = slot
 			break
 	if item_index < 0:
 		for slot in raid_inventory.slots.size():
-			if raid_inventory.get_item(slot).get("id", "") == quest.item_id:
+			if raid_inventory.get_item(slot).get("id", "") == quest.item_id and raid_inventory.get_item(slot).get("fir",false):
 				item_index = slot
 				raid_inventory.remove_item(slot)
 				break
@@ -327,17 +333,23 @@ func craft_item(station_id: String, item_id: String) -> bool:
 			ingredient = "bandage"
 		_:
 			return false
-	if money < cost:
+	if jobs.any(func(job): return job.station==station_id):
 		return false
 	cost=roundi(cost*(.65 if station_levels[station_id]>=2 else 1.0))
 	var ingredient_slot := _find_stash_item(ingredient)
-	if ingredient_slot < 0 or stash.first_empty() < 0:
+	for i in stash.slots.size():
+		if stash.slots[i].get("id","")==ingredient and stash.slots[i].get("fir",false):
+			ingredient_slot=i
+			cost=roundi(cost*.75)
+			break
+	if money<cost or ingredient_slot<0:
 		return false
 	if stash.slots[ingredient_slot].quantity>1:
 		stash.slots[ingredient_slot].quantity-=1
 	else:
 		stash.remove_item(ingredient_slot)
-	store_item(LootDatabase.make_item(item_id))
+	var duration:=18 if station_levels[station_id]>=2 else 40
+	jobs.append({"station":station_id,"id":item_id,"end":Time.get_unix_time_from_system()+duration})
 	money -= cost
 	save_state()
 	return true
@@ -353,23 +365,37 @@ func store_item(item: Dictionary):
 	preload("res://scripts/field_grid.gd").store(stash.slots,item)
 
 func profile() -> Dictionary:
-	return {"issue_version":1,"report":raid_report,"money":money,"reputation":reputation,"active":accepted_quests,"done":completed_quests,
+	return {"issue_version":2,"xp":xp,"jobs":jobs,"returns":returns,"report":raid_report,"money":money,"reputation":reputation,"active":accepted_quests,"done":completed_quests,
 		"stash":stash.export_data(),"gear":prepared_inventory.export_data(),"kit":selected_loadout}.duplicate(true)
 
 func restore(data: Dictionary):
+	xp=int(data.get("xp",0))
+	jobs=data.get("jobs",[]).duplicate(true)
+	returns=data.get("returns",[]).duplicate(true)
 	money = int(data.get("money",12000))
 	reputation = data.get("reputation",{})
 	accepted_quests.assign(data.get("active",[]))
 	completed_quests.assign(data.get("done",[]))
 	selected_loadout = data.get("kit","Rifleman")
 	stash = InventoryModel.new(48)
-	prepared_inventory = InventoryModel.new(31)
-	raid_inventory = InventoryModel.new(31)
+	prepared_inventory = InventoryModel.new(Armory.SIZE)
+	raid_inventory = InventoryModel.new(Armory.SIZE)
 	raid_report=data.get("report",{})
 	stash.import_data(data.get("stash",[]))
 	prepared_inventory.import_data(data.get("gear",[]))
 	_repair_layout()
-	first_issue=int(data.get("issue_version",0))<1
+	var version:=int(data.get("issue_version",0))
+	first_issue=version<1 or (version==1 and _candidate("")<0)
+	if version<2:
+		for pair in [[31,"earset"],[32,"mask"],[33,"armband"],[34,"glasses"],[35,"knife"],[36,"west_key"]]:
+			prepared_inventory.set_item(pair[0],LootDatabase.make_item(pair[1]))
+		if not prepared_inventory.slots[30].is_empty() and prepared_inventory.slots[30].id!="Sidearm":
+			store_item(prepared_inventory.remove_item(30))
+		for id in ["Sidearm","grip","suppressor","loose_556","empty_556","east_key"]:
+			store_item(LootDatabase.make_item(id))
+		for item in stash.slots+prepared_inventory.slots:
+			if item.get("type","")=="quest":
+				item.fir=true
 	if first_issue:
 		# Grant once, including profiles saved after a loss on the previous build.
 		if data.is_empty():
@@ -395,12 +421,12 @@ func _repair_layout():
 	# Older builds stored one dictionary per item even when a footprint spanned cells.
 	for slots in [stash.slots,prepared_inventory.slots]:
 		var displaced:=[]
-		var limit:int=24 if slots.size()==31 else slots.size()
+		var limit:int=24 if slots.size()==Armory.SIZE else slots.size()
 		for index in limit:
 			var it:Dictionary=slots[index]
 			if it.is_empty():
 				continue
-			var width:int=4 if slots.size()==31 else 6
+			var width:int=4 if slots.size()==Armory.SIZE else 6
 			var shape:=Grid.footprint(it)
 			var end:int=limit
 			if width==4:
@@ -418,7 +444,7 @@ func _repair_layout():
 				slots[index]={}
 		for pair in displaced:
 			var spot:=-1
-			if slots.size()==31:
+			if slots.size()==Armory.SIZE:
 				spot=Grid.space(slots,pair[0],20 if pair[1] else 0,24 if pair[1] else 20)
 			if spot<0:
 				store_item(pair[0])
@@ -475,15 +501,16 @@ func prepare_kit(wanted:String,persist:=true) -> String:
 	if equipped<0:
 		return "No usable weapon in storage. Request a recovery kit." if wanted=="" else "No weapon of that type in storage. Visit Hale."
 	if equipped not in Armory.WEAPONS:
-		var old:=gear[24]
+		var dest:=30 if (stash.get_item(equipped-100) if equipped>=100 else gear[equipped]).get("id","")=="Sidearm" else 24
+		var old:=gear[dest]
 		if equipped>=100:
-			gear[24]=stash.remove_item(equipped-100)
+			gear[dest]=stash.remove_item(equipped-100)
 		else:
-			gear[24]=gear[equipped]
+			gear[dest]=gear[equipped]
 			gear[equipped]={}
 		if not old.is_empty():
 			store_item(old)
-		equipped=24
+		equipped=dest
 	var choice:String=gear[equipped].id
 	selected_loadout=choice
 	for i in [26,27,28,29]:
@@ -535,13 +562,60 @@ func save_state():
 	SaveManager.save_world()
 
 func safe_contents(gear:Array)->Array:
-	var kept:=InventoryModel.new(31)
-	for i in range(20,24):
+	var kept:=InventoryModel.new(Armory.SIZE)
+	for i in Armory.PROTECTED:
 		kept.set_item(i,gear[i])
 	return kept.export_data()
 
 func deploy():
 	raid_inventory = prepared_inventory
-	prepared_inventory = InventoryModel.new(31)
+	prepared_inventory = InventoryModel.new(Armory.SIZE)
 	prepared_inventory.import_data(safe_contents(raid_inventory.slots))
 	save_state()
+
+func collect_jobs()->int:
+	var count:=0
+	var now:=Time.get_unix_time_from_system()
+	for job in jobs.duplicate():
+		if now>=job.end:
+			store_item(LootDatabase.make_item(job.id))
+			jobs.erase(job)
+			count+=1
+	for delivery in returns.duplicate():
+		if now>=delivery.end:
+			store_item(delivery.item)
+			returns.erase(delivery)
+			count+=1
+	if count:
+		save_state()
+	return count
+
+func premium(item:Dictionary)->int:
+	return ceili(float(item.price)*.18)
+
+func workshop(op:String,index:int,part:="")->bool:
+	var source:=prepared_inventory if index<100 else stash
+	var it:=source.get_item(index if index<100 else index-100)
+	if it.is_empty():
+		return false
+	if op=="insure":
+		if it.type not in ["weapon","armor","helmet","pack","rig","ear","eyes","mask"] or it.has("policy") or it.get("issued",false) or premium(it)>money:
+			return false
+		money-=premium(it)
+		it.policy=str(Time.get_ticks_usec())+"-"+str(randi())
+	elif op=="mod" and it.type=="weapon" and part in ["stock","grip","suppressor","device","barrel","handguard"]:
+		var mods:Array=it.get("mods",["device"])
+		if part in mods:
+			mods.erase(part)
+			store_item(LootDatabase.make_item(part))
+		else:
+			var slot:=_find_stash_item(part)
+			if slot<0:
+				return false
+			stash.remove_item(slot)
+			mods.append(part)
+		it.mods=mods
+	else:
+		return false
+	save_state()
+	return true

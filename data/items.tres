@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1")
 records = {
+	"Sidearm":{"name":"9mm pistol","type":"weapon","price":750,"weight":0.93},
 	"tourniquet": {"name":"Tourniquet","type":"medical","weight":0.1,"price":550},
 	"grenade": {"name":"Fragmentation","type":"ordnance","weight":0.45,"price":750},
 	"helmet": {"name":"Steel helmet","type":"helmet","weight":1.3,"price":900},
@@ -29,4 +30,24 @@ records = {
 	"quest_relay":{"name":"Encrypted radio","type":"quest","weight":1.6,"price":0},
 	"quest_ledger":{"name":"Smuggler's ledger","type":"quest","weight":0.2,"price":0},
 	"quest_sutures":{"name":"Sterile supplies","type":"quest","weight":0.45,"price":0},
+	"earset":{"name":"Electronic earset","type":"ear","weight":0.3,"price":800},
+	"mask":{"name":"Face wrap","type":"mask","weight":0.2,"price":260},
+	"armband":{"name":"Team band","type":"band","weight":0.1,"price":120},
+	"glasses":{"name":"Ballistic glasses","type":"eyes","weight":0.1,"price":520},
+	"knife":{"name":"Utility knife","type":"melee","weight":0.34,"price":580},
+	"west_key":{"name":"West gate key","type":"key","weight":0.02,"price":390},
+	"east_key":{"name":"Dispatch key","type":"key","weight":0.02,"price":570},
+	"keyring":{"name":"Service keyring","type":"key","weight":0.09,"price":920},
+	"suppressor":{"name":"Suppressor","type":"mod","weight":0.43,"price":1250},
+	"barrel":{"name":"Heavy barrel","type":"mod","weight":0.46,"price":920},
+	"grip":{"name":"Foregrip","type":"mod","weight":0.16,"price":410},
+	"stock":{"name":"Light stock","type":"mod","weight":0.23,"price":790},
+	"device":{"name":"Light + laser","type":"mod","weight":0.17,"price":520},
+	"handguard":{"name":"Vented handguard","type":"mod","weight":0.24,"price":550},
+	"loose_556":{"name":"5.56 loose rounds","type":"loose","weight":0.28,"price":115},
+	"empty_556":{"name":"5.56 empty mag","type":"empty_mag","weight":0.15,"price":55},
+	"loose_9":{"name":"9mm loose rounds","type":"loose","weight":0.28,"price":115},
+	"empty_9":{"name":"9mm empty mag","type":"empty_mag","weight":0.15,"price":55},
+	"loose_12":{"name":"12ga loose rounds","type":"loose","weight":0.28,"price":115},
+	"empty_12":{"name":"12ga empty mag","type":"empty_mag","weight":0.15,"price":55},
 }

@@ -3,14 +3,16 @@ extends RefCounted
 const IDS=["Rifleman","Scout","Breacher","helmet","plate","rig","pack","grenade","tourniquet","bandage","medkit","splint","ammo_556","ammo_9","ammo_12","wire_spool","radio","weapon_part","quest_manifest","quest_medical_case","quest_tool_crate","quartermaster","medic","fixer"]
 static var cache:Dictionary={}
 
+const EQUIPMENT=["earset","mask","armband","glasses","knife","Sidearm","west_key","east_key","keyring","suppressor","barrel","grip","stock","device","handguard","loose_556","loose_9","loose_12","empty_556","empty_9","empty_12","quest_relay","quest_ledger","quest_sutures"]
+
 static func icon(id:String)->Texture2D:
-	id={"quest_relay":"radio","quest_ledger":"quest_manifest","quest_sutures":"medkit"}.get(id,id)
 	if not cache.has(id):
-		var i:=IDS.find(id)
+		var extra:=id in EQUIPMENT
+		var i:=EQUIPMENT.find(id) if extra else IDS.find(id)
 		if i<0:
 			return null
 		var atlas:=AtlasTexture.new()
-		atlas.atlas=load("res://assets/kit.png")
+		atlas.atlas=load("res://assets/equipment.png" if extra else "res://assets/kit.png")
 		atlas.region=Rect2((i%6)*256+2,(i/6)*256+2,252,252)
 		atlas.filter_clip=true
 		cache[id]=atlas

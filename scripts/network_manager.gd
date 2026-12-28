@@ -6,7 +6,15 @@ var guest_key := ""
 var guest_profile := {}
 var ready_guest := false
 var running := false
+var just_finished:=false
 var practice:=0
+var raid_plan:Dictionary={}
+var staging:=false
+var waiting:=false
+var clock:=0.0
+const STAGE_TIME=4.0
+const Plan=preload("res://scripts/raid_plan.gd")
+signal stage_changed
 var last_practice:=""
 var pending := {}
 var inventory_update:Array=[]
@@ -23,6 +31,8 @@ func _ready():
 
 func _lost(id: int):
 	if id == guest:
+		if staging:
+			reset_stage()
 		guest = 0
 		ready_guest = false
 		notice.emit("Partner disconnected")
@@ -43,6 +53,7 @@ func connect_world(address: String):
 	notice.emit("Hosting on UDP 27840" if address.is_empty() else "Connecting...")
 
 func leave():
+	reset_stage()
 	inventory_update=[]
 	pending = {}
 	synced=false
@@ -64,7 +75,7 @@ func _connected():
 
 @rpc("any_peer","reliable")
 func register(key: String):
-	if multiplayer.is_server() and running:
+	if multiplayer.is_server() and (running or staging):
 		multiplayer.multiplayer_peer.disconnect_peer(multiplayer.get_remote_sender_id())
 		return
 	if not multiplayer.is_server() or running or guest != 0 or key.length()!=32 or not key.is_valid_hex_number():
@@ -72,7 +83,7 @@ func register(key: String):
 	guest = multiplayer.get_remote_sender_id()
 	guest_key = key
 	guest_profile = SaveManager.read_player(key)
-	if int(guest_profile.get("issue_version",0))<1:
+	if int(guest_profile.get("issue_version",0))<2:
 		var own := GameManager.profile()
 		GameManager.restore(guest_profile)
 		guest_profile = GameManager.profile()
@@ -84,6 +95,8 @@ func register(key: String):
 @rpc("authority","reliable")
 func sync_profile(data: Dictionary,stations: Dictionary):
 	GameManager.restore(data)
+	waiting=false
+	stage_changed.emit()
 	synced=true
 	GameManager.station_levels = stations
 	notice.emit("World loaded. Deploy to ready up.")
@@ -98,7 +111,7 @@ func ready_up():
 		notice.emit("Partner ready. Deploy together.")
 
 func launch(map:int,mode:=0):
-	if running:
+	if running or waiting or staging:
 		return
 	if Armory.select(GameManager.prepared_inventory.slots,GameManager.selected_loadout)<0:
 		notice.emit("Equip a weapon and matching ammunition first.")
@@ -107,16 +120,67 @@ func launch(map:int,mode:=0):
 		notice.emit("Waiting for your world profile.")
 		return
 	if not multiplayer.is_server():
+		waiting=true
+		stage_changed.emit()
 		ready_up.rpc_id(1)
 		notice.emit("Ready. Waiting for host.")
 		return
 	if guest and not ready_guest:
 		notice.emit("Waiting for partner to ready up.")
 		return
-	location = map
-	pending = GameManager.profile()
-	if mode in [1,2] and multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
-		practice=mode
+	location=map
+	practice=mode if multiplayer.multiplayer_peer is OfflineMultiplayerPeer else 0
+	var profiles:=[GameManager.profile()]
+	if guest:
+		profiles.append(guest_profile)
+	raid_plan=Plan.create(profiles,practice)
+	stage(map)
+	if guest:
+		stage.rpc_id(guest,map)
+
+@rpc("authority","reliable")
+func stage(map:int):
+	location=map
+	waiting=false
+	staging=true
+	clock=STAGE_TIME
+	stage_changed.emit()
+
+func _process(dt):
+	if not staging:
+		return
+	clock=maxf(0,clock-dt)
+	if clock<=0 and multiplayer.is_server():
+		staging=false
+		commit_queue()
+
+func cancel_queue():
+	if running:
+		return
+	if not multiplayer.is_server():
+		withdraw.rpc_id(1)
+	else:
+		if guest:
+			reset_stage.rpc_id(guest)
+		reset_stage()
+
+@rpc("any_peer","reliable")
+func withdraw():
+	if multiplayer.is_server() and multiplayer.get_remote_sender_id()==guest and not running:
+		cancel_queue()
+
+@rpc("authority","reliable")
+func reset_stage():
+	waiting=false
+	staging=false
+	practice=0
+	ready_guest=false
+	raid_plan={}
+	stage_changed.emit()
+
+func commit_queue():
+	pending=GameManager.profile()
+	if practice:
 		running=true
 		get_tree().change_scene_to_file("res://scenes/raid_3d.tscn")
 		return
@@ -124,11 +188,13 @@ func launch(map:int,mode:=0):
 		var escrow := guest_profile.duplicate(true)
 		escrow.gear = GameManager.safe_contents(guest_profile.gear)
 		SaveManager.write_player(guest_key,escrow)
-		begin.rpc_id(guest,map,guest_profile)
-	begin(map,pending)
+		begin.rpc_id(guest,location,guest_profile)
+	begin(location,pending)
 
 @rpc("authority","reliable")
 func begin(map: int,data: Dictionary):
+	waiting=false
+	staging=false
 	inventory_update=[]
 	location = map
 	running = true
@@ -171,6 +237,7 @@ func frame(packet:PackedByteArray,raw_size:int):
 
 @rpc("authority","reliable")
 func finish(data: Dictionary):
+	raid_plan={}
 	inventory_update=[]
 	if practice:
 		last_practice="Practice   /   %d kills   ·   %d shots    /    Gear restored, no loot saved."%[data.report.kills,data.report.shots]
@@ -182,6 +249,7 @@ func finish(data: Dictionary):
 	pending={}
 	running = false
 	ready_guest = false
+	just_finished=true
 	GameManager.restore(data)
 	GameManager.save_state()
 	get_tree().change_scene_to_file("res://scenes/start_screen.tscn")
@@ -193,7 +261,7 @@ func mirror(op:String,x:="",y:="",i:=-1,j:=-1,r:=false):
 
 @rpc("any_peer","reliable")
 func lobby_order(op:String,x:String,y:String,i:int,j:int,r:bool):
-	if not multiplayer.is_server() or running or guest==0 or multiplayer.get_remote_sender_id()!=guest:
+	if not multiplayer.is_server() or running or staging or guest==0 or multiplayer.get_remote_sender_id()!=guest:
 		return
 	var own:=GameManager.profile()
 	GameManager.editing_guest=true
@@ -201,6 +269,8 @@ func lobby_order(op:String,x:String,y:String,i:int,j:int,r:bool):
 	match op:
 		"prepare":GameManager.prepare_kit(x)
 		"recover":GameManager.recover()
+		"collect":GameManager.collect_jobs()
+		"insure","mod":GameManager.workshop(op,i,x)
 		"kit":
 			if GameManager.LOADOUTS.has(x):
 				GameManager.selected_loadout=x
@@ -211,7 +281,7 @@ func lobby_order(op:String,x:String,y:String,i:int,j:int,r:bool):
 		"upgrade":GameManager.upgrade_station(x)
 		"craft":GameManager.craft_item(x,y)
 		"grid":
-			if x in ["use","unload"]:
+			if x in ["use","unload","pack"]:
 				preload("res://scripts/field_grid.gd").bench(GameManager.prepared_inventory.slots,GameManager.stash.slots,x,i)
 			else:
 				preload("res://scripts/field_grid.gd").transfer(GameManager.prepared_inventory.slots,GameManager.stash.slots,x,i,j,r)
@@ -221,6 +291,18 @@ func lobby_order(op:String,x:String,y:String,i:int,j:int,r:bool):
 	GameManager.editing_guest=false
 	SaveManager.write_player(guest_key,guest_profile)
 	SaveManager.save_world()
+	if op in ["insure","upgrade","craft","collect"]:
+		confirm_profile.rpc_id(guest,guest_profile,GameManager.station_levels)
+	var scene=get_tree().current_scene
+	if scene and scene.has_method("_refresh_equipment"):
+		scene._refresh_equipment()
+
+@rpc("authority","reliable")
+func confirm_profile(data:Dictionary,stations:Dictionary):
+	if running:
+		return
+	GameManager.restore(data)
+	GameManager.station_levels=stations
 	var scene=get_tree().current_scene
 	if scene and scene.has_method("_refresh_equipment"):
 		scene._refresh_equipment()

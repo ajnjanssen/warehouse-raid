@@ -26,6 +26,14 @@ var action:=0.0
 var direction:=Vector3.FORWARD
 var elapsed:=0.0
 var muzzle:=1.0
+var band:MeshInstance3D
+var muzzle_can:MeshInstance3D
+var foregrip:MeshInstance3D
+var rear:MeshInstance3D
+var fall:=0.0
+var headset:=Node3D.new()
+var mask:MeshInstance3D
+var goggles:MeshInstance3D
 
 # Rounded volume with overhead projected UVs. Bake one shared mesh per garment.
 static func shell(index:int)->ArrayMesh:
@@ -94,6 +102,11 @@ func build(role:String):
 	Art.contact(self,Vector3(.025,.079,.075),1.45,1.8)
 	add_child(torso)
 	torso.add_child(head)
+	head.add_child(headset)
+	mask=Art.part(head,Vector3(0,-.045,-.145),Vector3(.302,.094,.186),"2b2b26",false,true)
+	goggles=Art.part(head,Vector3(0,.073,-.207),Vector3(.323,.07,.092),"231e17",true)
+	for side in [-1,1]:
+		Art.part(headset,Vector3(side*.207,.047,0),Vector3(.101,.078,.167),"373933",true,true)
 	add_child(gun)
 	garment(torso,2,"665945",Vector3(.563,.42,.49),Vector3(0,-.08,.038))
 	carrier=garment(torso,2,dye,Vector3(.68,.55,.57))
@@ -114,12 +127,21 @@ func build(role:String):
 		legs.append([thigh,shin,boot,shadow])
 		if role in ["PMC","Boss","Raider"]:
 			Art.part(torso,Vector3(side*.316,.232,.0),Vector3(.14,.02,.062),"a34732" if role=="Boss" else "adb0a0")
-	for id in ["Rifleman","Scout","Breacher"]:
+	band=Art.part(torso,Vector3(-.338,.211,-.014),Vector3(.208,.055,.086),"b3a051")
+	muzzle_can=Art.part(gun,Vector3.ZERO,Vector3(.117,.12,.258),"353530",true)
+	foregrip=Art.part(gun,Vector3(0,-.021,-.51),Vector3(.163,.19,.148),"4a4937",true)
+	rear=Art.part(gun,Vector3(0,0,.196),Vector3(.118,.107,.24),"746851",true)
+	for id in ["Rifleman","Scout","Breacher","Sidearm"]:
 		weapons[id]=make_gun(id)
 
 func make_gun(id:String)->Node3D:
 	var root:=Node3D.new()
 	gun.add_child(root)
+	if id=="Sidearm":
+		Art.part(root,Vector3(0,0,-.135),Vector3(.1,.135,.368),"333733",true)
+		Art.part(root,Vector3(0,-.091,.02),Vector3(.098,.195,.112),"282622",true).rotation.x=.26
+		Art.part(root,Vector3(0,.082,-.241),Vector3(.027,.038,.045),"ada78b",true)
+		return root
 	var length:=barrel_length(id)
 	var wood:=id=="Breacher"
 	var short:=id=="Scout"
@@ -141,6 +163,8 @@ func make_gun(id:String)->Node3D:
 	return root
 
 func barrel_length(id:String)->float:
+	if id=="Sidearm":
+		return .335
 	return .69 if id=="Scout" else (1.04 if id=="Breacher" else .91)
 
 static func link(limb:MeshInstance3D,a:Vector3,b:Vector3):
@@ -188,13 +212,31 @@ func pose(a,dt:float):
 	gun.visible=not stock.is_empty()
 	for id in weapons:
 		weapons[id].visible=id==stock
-	muzzle=barrel_length(stock)
+	muzzle=barrel_length(stock)+.12*int("barrel" in a.mods)
+	muzzle_can.visible="suppressor" in a.mods or "barrel" in a.mods
+	muzzle_can.position.z=-muzzle-.06
+	muzzle+=.19*int("suppressor" in a.mods)
+	foregrip.visible="grip" in a.mods or "handguard" in a.mods
+	rear.visible="stock" in a.mods
+	band.visible=bool(a.outfit&8)
+	headset.visible=bool(a.outfit&16)
+	mask.visible=bool(a.outfit&32)
+	goggles.visible=bool(a.outfit&64)
+	fall=move_toward(fall,1.0 if a.stunned>0 else 0.0,dt*5.5)
+	rotation.x=-fall*1.44
+	position.y=fall*.18
 	var progress:float=clampf(1.0-a.busy/maxf(.01,a.job_length),0,1) if handling else 0.0
 	var reach:=sin(PI*progress)
 	var reload_action:bool=a.job in ["reload","bot_reload","emergency","check"]
+	var takedown:bool=a.job in ["melee","finish"]
+	if takedown:
+		torso.position+=Vector3(0,-reach*.48,-reach*.37)
+		torso.rotation.x-=reach*.74
 	var lower:=action*(.48 if reload_action else .92)
 	var aim_x:=.145-.118*aiming
 	gun.position=chest+Vector3(aim_x+.03*shift, .09-.28*lower,-.305-.097*aiming+.097*kick+.10*running)
+	if stock=="Sidearm":
+		gun.position.z-=.21
 	gun.rotation=Vector3(.155*kick-.48*running-lower,.045*shift+.62*running+lower*.8,-.52*action+.032*shift)
 	for i in 2:
 		var side:=float(i*2-1)
@@ -218,6 +260,8 @@ func pose(a,dt:float):
 			hand=hand.lerp(chest+Vector3(-.2,-.18,.075),reach)
 		if not reload_action and handling:
 			hand=hand.lerp(chest+Vector3(.11*side,-.125,-.38-.12*cos(progress*TAU*3)),action)
+		if takedown:
+			hand=chest+Vector3(side*.22,-.13-.87*reach,-.2-.86*reach)
 		if stock.is_empty() and not handling:
 			hand=chest+Vector3(.34*side,-.47,-.15+shift*side*.17)
 		var elbow:=shoulder.lerp(hand,.46)+Vector3(.195*side,-.15,.135)
