@@ -121,31 +121,34 @@ static func execute(world,a,op:String,id:int):
 					return
 			message(a,"No free space")
 
-static func strike(world,a,finish:bool):
+static func close_target(world,a,finish:=false):
 	var target=null
-	var best:=1.78
+	var best:=1.85
 	for b in world.actors.values():
-		if b==a or not b.active:
+		if b.peer>=0 or not b.active:
 			continue
 		var delta:Vector3=b.position-a.position
+		var d:=delta.length()
+		if d>=best or absf(delta.y)>.8:
+			continue
 		if finish and (b.peer!=a.source or b.stunned<=0):
 			continue
-		if not finish and -a.basis.z.dot(delta.normalized())<.49:
+		if not finish and d>1.45 and -a.basis.z.dot(delta.normalized())<.38:
 			continue
-		if delta.length()<best and world.clear(a.eye(),b.eye()):
-			best=delta.length()
+		if world.clear(a.position+Vector3.UP*1.25,b.position+Vector3.UP*1.25):
+			best=d
 			target=b
-	if target==null:
+	return target
+
+static func strike(world,a,finish:bool):
+	var target=close_target(world,a,finish)
+	if not target:
 		return
-	var damage:=110 if finish else (54 if not a.bag[35].is_empty() else 24)
-	target.wound(1,damage)
-	target.stagger=.36
+	var delta:Vector3=target.position-a.position
+	a.rotation.y=atan2(-delta.x,-delta.z)
 	world.sound(target.position,"impact",8,a.peer)
 	world.mark(target.position,"611c15",.54)
-	a.hits[target.role]=int(a.hits.get(target.role,0))+1
-	if not target.active:
-		a.kills+=int(target.peer<0)
-		world.resolve(target,false)
+	world.inflict(a,target,1,target.vitality,true,null,"Takedown" if finish else "Melee")
 
 static func knockdown(world,door,a):
 	var forward:=signf(door.position.z-a.position.z)

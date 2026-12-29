@@ -32,8 +32,15 @@ var tick := 0
 var ending := false
 var last_open := -1
 var aim_point := Vector3.ZERO
+var aim_cursor:=Vector2.ZERO
 var look:=Vector3.ZERO
 var aim_zoom:=0.0
+var partner_screen:=Rect2()
+var exposure:Dictionary={}
+var acquired:Dictionary={}
+var surface_marks:Array[MeshInstance3D]=[]
+var next_grenade:=14.0
+var shake_offset:=Vector3.ZERO
 var ignore_trigger:=false
 var elapsed:=0.0
 var factory:=preload("res://scripts/factory.gd").new()
@@ -44,6 +51,7 @@ var blocks := PackedVector4Array()
 var remote_grenades := []
 var input_queue := []
 var alert_light := false
+var loss_panel
 var incoming_sounds: Array=[]
 var last_gear_state:Array=[]
 var received_gear:Array=[]
@@ -52,6 +60,9 @@ var received_container:=-1
 
 func _ready():
 	local = multiplayer.get_unique_id()
+	aim_cursor=get_viewport().get_mouse_position()
+	if not get_viewport().get_visible_rect().has_point(aim_cursor):
+		aim_cursor=get_viewport().get_visible_rect().size*Vector2(.5,.32)
 	rng.seed = int(SaveManager.world.seed)+int(Time.get_unix_time_from_system())
 	if NetworkManager.location:
 		evac = Vector3(-17,0,-12)
@@ -77,7 +88,7 @@ func _ready():
 	setup_lights()
 	add_child(camera)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 9.55
+	camera.size = 11.25
 	camera.rotation_degrees.x = -90
 	camera.current = true
 	var mask := ColorRect.new()
@@ -172,7 +183,8 @@ func rebuild():
 			var half: Vector3 = node.get_child(0).shape.size*.5
 			var a: Vector3 = node.position-half
 			var b: Vector3 = node.position+half
-			blocks.append(Vector4(a.x,a.z,b.x,b.z))
+			if b.y>=1.24:
+				blocks.append(Vector4(a.x,a.z,b.x,b.z))
 			for x in range(ceili((a.x-.35)*2),floori((b.x+.35)*2)+1):
 				for z in range(ceili((a.z-.35)*2),floori((b.z+.35)*2)+1):
 					if grid.is_in_bounds(x,z):
@@ -200,6 +212,8 @@ func spawn(id:int,p:Vector3,role:String,data:Dictionary={}):
 			a.bag[26] = LootDatabase.make_item("helmet")
 		a.bag[0]=LootDatabase.make_item(Ammo[a.bag[24].id][0],2 if role=="Scav" else 4)
 		a.bag[1]=LootDatabase.make_item("bandage")
+		if role in ["PMC","Raider","Guard","Boss"]:
+			a.bag[2]=LootDatabase.make_item("grenade")
 	else:
 		var chosen:=Armory.select(a.bag,data.kit)
 		if chosen>=0:
@@ -207,6 +221,7 @@ func spawn(id:int,p:Vector3,role:String,data:Dictionary={}):
 			var w:Dictionary=a.bag[chosen]
 			if Armory.count(w)==0:
 				Armory.load_magazine(w,a.bag,Armory.ammo_slot(a.bag,w))
+	a.automatic=id>0 and a.bag[a.selected].get("id","") in ["Rifleman","Scout"]
 	Outcome.init_actor(a)
 	a.destination = p
 	actors[id] = a
@@ -230,13 +245,221 @@ func ray(a: Vector3,b: Vector3,mask:=13,exclude:Array[RID]=[]) -> Dictionary:
 func clear(a:Vector3,b:Vector3) -> bool:
 	return ray(a,b).is_empty()
 
-func sees(a,b) -> bool:
-	if a==b:
-		return true
-	var offset: Vector3 = b.eye()-a.eye()
-	var facing:float=-a.basis.z.dot(offset.normalized())
-	var lit:bool=power or b.lamp or (a.lamp and facing>.92) or offset.length()<2.8
-	return lit and offset.length()<17 and clear(a.eye(),b.eye()) and clear(a.eye(),b.position+Vector3.UP) and (offset.length()<2 or facing>-.15)
+# An actor is visible as soon as their torso or a shoulder clears the corner.
+# Aim and sight use the same height and lean origin.
+func aim_spot(a,b)->Vector3:
+	var origin:Vector3=a.eye()
+	var torso:Vector3=b.position+Vector3.UP*1.25
+	if clear(origin,torso):
+		return torso
+	var side:Vector3=(torso-origin).cross(Vector3.UP).normalized()*.245
+	for end in [torso+side,torso-side]:
+		if clear(origin,end):
+			return end
+	return Vector3.INF
+
+func sees(a,b)->bool:
+	return a==b or (a.position.distance_squared_to(b.position)<441 and aim_spot(a,b).is_finite())
+
+func insertion_safe(p)->bool:
+	return elapsed<8 and p.shot_index==0 and p.kills==0 and p.position.distance_to(p.post)<5.0
+
+func has_opening(enemy,id:int)->bool:
+	var p=actors.get(id)
+	if not p or not p.active or insertion_safe(p):
+		return false
+	var limit:=1 if elapsed<15 or p.job in ["reload","emergency"] else 2
+	var closer:=0
+	var distance:float=enemy.position.distance_squared_to(p.position)
+	for other in actors.values():
+		if other.peer>=0 or other==enemy or not other.active or other.stunned>0 or other.contact_id!=id or other.state!="COMBAT":
+			continue
+		var d:float=other.position.distance_squared_to(p.position)
+		if (d<distance or (d==distance and other.peer<enemy.peer)) and clear(other.eye(),p.eye()):
+			closer+=1
+	return closer<limit
+
+# Narrow assistance only inside a visible model's silhouette. The ray still
+# collides with cover and intervening characters as it travels.
+func shot_point(a)->Vector3:
+	var nearest:=.53
+	var aim:Vector3=a.aim
+	for other in actors.values():
+		if other.peer>=0 or not other.active:
+			continue
+		var d:=Vector2(other.position.x-a.aim.x,other.position.z-a.aim.z).length()
+		if d>=nearest or not sees(a,other):
+			continue
+		nearest=d
+		aim=aim_spot(a,other)
+	return aim
+
+# The server combines line of sight with the local or replicated camera footprint.
+func set_partner_view(view:Vector4):
+	var guest=actors.get(NetworkManager.guest)
+	if not guest:
+		return
+	var pos:=Vector2(guest.position.x,guest.position.z)
+	var center:=pos+(Vector2(view.x,view.y)-pos).limit_length(6.5)
+	var half:=Vector2(clampf(view.z,4.2,17),clampf(view.w,4.3,6.7))
+	partner_screen=Rect2(center-half,half*2).grow(-.38)
+
+func check_exposure(dt:float):
+	for p in actors.values():
+		if p.peer<0 or not p.active:
+			continue
+		var frame:Rect2=partner_screen
+		if p==player:
+			var size:=get_viewport().get_visible_rect().size
+			var span:=size*camera.size/size.y
+			frame=Rect2(Vector2(camera.position.x,camera.position.z)-span*.5,span).grow(-.38)
+		for a in actors.values():
+			if a.peer>0 or not a.active:
+				continue
+			var id:=Vector2i(a.peer,p.peer)
+			var inside:=frame.has_point(Vector2(a.position.x,a.position.z))
+			if inside and sees(p,a):
+				var previous:float=exposure.get(id,0.0)
+				exposure[id]=previous+dt
+				if previous<.21 and exposure[id]>=.21 and a.contact_id==p.peer and a.state in ["ALERT","COMBAT"]:
+					feedback(p.peer,"sound",[a.position,"raise"])
+			else:
+				exposure.erase(id)
+
+func fair_shot(shooter,id:int)->bool:
+	var p=actors.get(id)
+	return p!=null and p.active and exposure.get(Vector2i(shooter.peer,id),0.0)>=(.6 if id==local else .78) and sees(p,shooter)
+
+func feedback(id:int,kind:String,data:Array):
+	if id==local:
+		local_effect(kind,data)
+	elif id>1 and id==NetworkManager.guest:
+		NetworkManager.combat_event.rpc_id(id,kind,data)
+
+func local_effect(kind:String,data:Array):
+	match kind:
+		"elimination":
+			hud.eliminated(data)
+			AudioManager.confirm("kill")
+		"noise":hud.impacts.pulse(data[0],data[1])
+		"down":show_loss(data[0],false)
+		"hit":hud.impacts.hit.callv(data)
+		"kick":hud.impacts.impulse(data[0],data[1])
+		"hurt":hud.impacts.impulse(data[0],data[1],true)
+		"sound":incoming_sounds.append(data)
+		"objective":AudioManager.confirm("objective")
+
+func inflict(source,victim,part:int,amount:int,crit:=false,origin:Variant=null,method:=""):
+	if not victim.active or amount<=0:
+		return
+	var before:int=victim.vitality if victim.peer<0 else victim.limbs[part]
+	var point:Vector3=origin if origin is Vector3 else source.position
+	var show:bool=source.peer>0 and victim.peer<0 and sees(source,victim)
+	victim.wound(part,amount)
+	var dealt:int=before-(victim.vitality if victim.peer<0 else victim.limbs[part])
+	if dealt>0:
+		victim.last_attacker=source.peer
+		victim.last_hit_at=elapsed
+		victim.last_hit_part=part
+		victim.last_hit_distance=roundi(victim.position.distance_to(point))
+		victim.last_hit_weapon=method if method!="" else ("Grenade" if origin is Vector3 else str(source.bag[source.selected].get("name","Gunfire")))
+		if victim.peer<0:
+			victim.volley_delay=maxf(victim.volley_delay,.29)
+	if source!=victim:
+		source.hits[victim.role]=int(source.hits.get(victim.role,0))+1
+	if show and dealt>0:
+		feedback(source.peer,"hit",[victim.position,dealt,part,crit,not victim.active,victim.peer,tick])
+	if victim.peer>0 and dealt>0:
+		feedback(victim.peer,"hurt",[minf(.285,.084+dealt*.003),point-victim.position])
+	if not victim.active:
+		resolve(victim,false)
+
+func check_objectives(a):
+	if a.peer<0 or not a.active:
+		return
+	for id in a.profile.active:
+		if id in a.profile.done:
+			continue
+		var key:=str(a.peer)+"/"+str(id)
+		if acquired.has(key):
+			continue
+		var q:=GameManager.get_quest(id)
+		if q.is_empty():
+			continue
+		for it in a.bag:
+			if it.get("id","")==q.item_id and it.get("fresh",false):
+				acquired[key]=true
+				Actions.message(a,"OBJECTIVE   /   "+q.name+"   ·   Extract with the item")
+				feedback(a.peer,"objective",[])
+				break
+
+func try_grenade(a,target,d:float)->bool:
+	if a.role not in ["PMC","Raider","Guard","Boss"] or a.busy>0 or a.shot_index<2 or a.stagger>0 or a.cooldown>0:
+		return false
+	if d<5.6 or d>10 or absf(a.position.y-target.position.y)>1.1 or elapsed<next_grenade:
+		return false
+	var slot:=find(a,"grenade")
+	if slot<0 or not clear(a.eye(),target.eye()):
+		return false
+	for ally in actors.values():
+		if ally.active and not Brain.hostile(a,ally) and ally.position.distance_to(target.position)<5.4:
+			return false
+	next_grenade=elapsed+19.0
+	a.aim=target.eye()
+	a.burst=0
+	a.volley_delay=1.65
+	start(a,"throw",.6,slot)
+	return true
+
+func throw_grenade(a,index:int):
+	if a.bag[index].get("id","")!="grenade":
+		return
+	var launch:Vector3=a.eye()
+	var end:Vector3=launch+(a.aim-launch).limit_length(12)
+	var hit:=ray(launch,end)
+	end=hit.get("position",end)
+	end=end.move_toward(launch,.2)
+	var ground:=ray(end+Vector3.UP*.4,end+Vector3.DOWN*7,9)
+	end.y=ground.get("position",Vector3.ZERO).y+.15
+	# Clip the arc against solid ceilings, retaining the original horizontal range.
+	var lift:=1.52
+	for i in range(1,12):
+		var t:=i/12.0
+		var base:=launch.lerp(end,t)
+		var cap:=ray(base,base+Vector3.UP*lift)
+		if not cap.is_empty():
+			lift=maxf(.0,minf(lift,cap.position.y-base.y-.14))
+	var mesh:=Art.part(self,launch,Vector3(.2,.15,.2),"545438",true,true)
+	charges.append({"start":launch,"end":end,"time":2.35,"flight":.84,"arc":lift,"owner":a.peer,"mesh":mesh,"bounced":false,"warned":false})
+	consume(a,index)
+	sound(launch,"incoming",14,a.peer)
+
+func advance_grenade(bomb:Dictionary,dt:float):
+	bomb.time-=dt
+	var t:=clampf((2.35-bomb.time)/bomb.flight,0,1)
+	bomb.mesh.position=bomb.start.lerp(bomb.end,t)+Vector3.UP*(4*t*(1-t)*bomb.arc)
+	if t>=1 and not bomb.bounced:
+		bomb.bounced=true
+		sound(bomb.end,"bounce",17,bomb.owner)
+	if bomb.time<.92 and not bomb.warned:
+		bomb.warned=true
+		sound(bomb.end,"pin",9,bomb.owner)
+	if bomb.time>0:
+		return
+	sound(bomb.end,"blast",32,bomb.owner)
+	for a in actors.values():
+		if not a.active:
+			continue
+		var distance:float=bomb.end.distance_to(a.eye())
+		if a.peer>0 and distance<11:
+			feedback(a.peer,"kick",[.29*(1.0-distance/11.0),a.position-bomb.end])
+		if distance<5 and clear(bomb.end,a.eye()):
+			var amount:=int(170-35*distance)
+			if amount>0:
+				a.concussion=5.0
+				inflict(actors[bomb.owner],a,1,amount,false,bomb.end)
+	bomb.mesh.queue_free()
+	charges.erase(bomb)
 
 func _physics_process(dt:float):
 	if ending:
@@ -246,9 +469,10 @@ func _physics_process(dt:float):
 	for event in incoming_sounds:
 		play_event(event[0],event[1])
 	incoming_sounds.clear()
-	if player and player.active:
+	if player and player.active and not loss_panel:
 		read_input()
 	if multiplayer.is_server():
+		check_exposure(dt)
 		for args in input_queue:
 			apply_order.callv(args)
 		input_queue.clear()
@@ -271,23 +495,11 @@ func _physics_process(dt:float):
 				a.input=Vector2.ZERO
 			simulate(a,dt)
 			a.update_gear()
+			check_objectives(a)
 			if not a.active:
 				resolve(a,false)
 		for bomb in charges.duplicate():
-			bomb.time-=dt
-			bomb.mesh.position=bomb.start.lerp(bomb.end,1-bomb.time/1.6)+Vector3.UP*sin(bomb.time*PI/1.6)*1.6
-			if bomb.time<=0:
-				sound(bomb.end,"blast",32)
-				for a in actors.values():
-					if a.active and clear(bomb.end,a.eye()):
-						var amount := int(170-35*bomb.end.distance_to(a.eye()))
-						if amount>0:
-							a.concussion=5.0
-							a.wound(1,amount)
-							if not a.active:
-								resolve(a,false)
-				bomb.mesh.queue_free()
-				charges.erase(bomb)
+			advance_grenade(bomb,dt)
 		if tick%3==0:
 			if NetworkManager.guest and actors.has(NetworkManager.guest):
 				var frame:=var_to_bytes(snapshot(NetworkManager.guest))
@@ -302,10 +514,6 @@ func _physics_process(dt:float):
 		a.animate(dt)
 	if player:
 		var under:=factory.cutaway(player.position,dt)
-		if under:
-			for agent in actors.values():
-				if agent!=player and agent.position.y>2.85:
-					agent.visible=false
 		fog.update(self,player,dt)
 		for crate in crates.values():
 			if crate.pos.y>2 and (multiplayer.is_server() or crate.has("known")):
@@ -314,10 +522,12 @@ func _physics_process(dt:float):
 		var ergonomics:Dictionary=Armory.stats(player.bag[player.selected])
 		var shock:=clampf(player.concussion*.4,0,1)
 		aim_zoom=lerpf(aim_zoom,float(aim),1-exp(-dt*9/ergonomics.handling))
-		camera.size=9.55+aim_zoom*1.35
-		var goal:Vector3=player.position+Vector3.UP*24+look*(2.15+aim_zoom*2.9)
+		camera.size=11.25+aim_zoom*1.85
+		var goal:Vector3=player.position+Vector3.UP*24+look*(2.4+aim_zoom*2.85)+player.basis.x*player.lean*1.68
 		goal+=Vector3(sin(elapsed*7.7),0,cos(elapsed*5.2))*.135*shock
-		camera.position=camera.position.lerp(goal,1-exp(-dt*11/ergonomics.handling))
+		var follow:Vector3=(camera.position-shake_offset).lerp(goal,1-exp(-dt*11/ergonomics.handling))
+		shake_offset=hud.impacts.sample(dt)
+		camera.position=follow+shake_offset
 		sight.set_shader_parameter("trauma",clampf(shock+player.pain*.6+maxf(0,40-player.limbs[1])*.016,0,1))
 		var size := get_viewport().get_visible_rect().size
 		sight.set_shader_parameter("span",size*camera.size/size.y)
@@ -329,6 +539,8 @@ func _physics_process(dt:float):
 		sight.set_shader_parameter("torch",player.lamp and player.busy<=0)
 		$Ears.position=player.position+Vector3.UP*1.35
 		AudioManager.listen(player,dt)
+		if multiplayer.is_server():
+			hud.in_reach=Actions.close_target(self,player)!=null
 		hud.update(self,player,Actions.options(self,player) if multiplayer.is_server() else remote_options)
 		if player.active and elapsed>chime_at:
 			for c in crates.values():
@@ -345,22 +557,30 @@ func read_input():
 	var flags := 0
 	if not ui.visible:
 		move = Vector2(int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A)),int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W))).limit_length()
-		var mouse:=get_viewport().get_mouse_position()
+		var mouse:=aim_cursor
 		var half_size:=get_viewport().get_visible_rect().size*.5
 		var ratio:=(mouse-half_size)/half_size
 		look=Vector3(ratio.x,0,ratio.y).limit_length()
-		var cursor := camera.project_ray_origin(mouse)
+		var cursor := camera.project_ray_origin(mouse)-shake_offset
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			ignore_trigger=false
 		aim_point = Vector3(cursor.x,1.25,cursor.z)
 		var walkable:=ray(cursor,cursor+Vector3.DOWN*35,8)
-		if not walkable.is_empty() and factory.alpha>.5:
+		if not walkable.is_empty() and (factory.alpha>.5 or player.position.y>.1):
 			aim_point.y=walkable.position.y+1.25
+		for other in actors.values():
+			if other==player or not other.active or not other.visible:
+				continue
+			if Vector2(other.position.x-cursor.x,other.position.z-cursor.z).length()<.46:
+				aim_point.y=other.eye().y
+				break
 		flags = int(Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not ignore_trigger)+2*int(Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))+4*int(Input.is_key_pressed(KEY_SHIFT))+8*int(Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_C))+16*int(Input.is_key_pressed(KEY_Q))+32*int(Input.is_key_pressed(KEY_E))
 	if local==1:
 		control(local,move,aim_point,flags)
 	else:
-		NetworkManager.controls.rpc_id(1,move,aim_point,flags)
+		var screen:=get_viewport().get_visible_rect().size
+		var half:=screen*camera.size*.5/screen.y
+		NetworkManager.controls.rpc_id(1,move,aim_point,flags,Vector4(camera.position.x,camera.position.z,half.x,half.y))
 
 func control(id,move,aim,flags):
 	if actors.has(id):
@@ -371,9 +591,25 @@ func control(id,move,aim,flags):
 		a.last_input=Time.get_ticks_msec()
 
 func _input(e):
-	if not player or not player.active:
+	if e is InputEventMouse and get_viewport().get_visible_rect().has_point(e.position):
+		aim_cursor=e.position
+	if not player or not player.active or loss_panel:
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
+		if e.keycode==KEY_M:
+			AudioManager.silent=not AudioManager.silent
+			hud.local_text="Music off" if AudioManager.silent else "Music on"
+			hud.local_until=elapsed+1.7
+			return
+		if e.keycode==KEY_H and not ui.abandon.visible and not ui.popup.visible:
+			if ui.visible and ui.page==1:
+				send("close")
+				ui.visible=false
+			else:
+				ui.visible=true
+				ui.tab(1)
+			ignore_trigger=true
+			return
 		if e.keycode in [KEY_TAB,KEY_ESCAPE]:
 			if ui.abandon.visible:
 				ui.abandon.hide()
@@ -402,6 +638,8 @@ func _input(e):
 			send(commands[e.keycode])
 	if e is InputEventMouseButton and e.pressed and not ui.visible and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 		hud.scroll(1 if e.button_index==MOUSE_BUTTON_WHEEL_DOWN else -1)
+	if e is InputEventMouseButton and e.pressed and e.button_index==MOUSE_BUTTON_MIDDLE and not ui.visible:
+		send("melee")
 	if e is InputEventMouseButton and e.pressed and e.button_index==1 and not ui.visible:
 		ignore_trigger=false
 		send("shot")
@@ -426,10 +664,22 @@ func apply_order(id:int,action:String,i:int,j:int,r:bool):
 		a.opened=-1
 		return
 	if action=="abort":
+		a.abandoned=true
 		resolve(a,false)
 		return
+	if action=="melee":
+		if a.melee_lock>0 or a.job=="finish":
+			return
+		a.melee_lock=.48
+		a.auto_load=a.auto_load or (a.job in ["reload","emergency"] and Armory.count(a.bag[a.selected])==0)
+		start(a,"melee",.22)
+		Actions.strike(self,a,false)
+		return
 	if a.busy>0:
-		if a.job=="search" and action=="shot":
+		if a.job in ["reload","emergency"] and action=="slot" and i in [0,1,2] and Armory.WEAPONS[i]!=a.selected and not a.bag[Armory.WEAPONS[i]].is_empty():
+			a.busy=0
+			a.job=""
+		elif a.job=="search" and action=="shot":
 			a.busy=0
 			a.job=""
 		elif a.job!="extract":
@@ -438,10 +688,7 @@ func apply_order(id:int,action:String,i:int,j:int,r:bool):
 		Actions.execute(self,a,action.trim_prefix("context_"),i)
 		return
 	match action:
-		"melee":
-			if a.cooldown<=0:
-				start(a,"melee",.34)
-		"shot": a.trigger_wait=.105
+		"shot": a.trigger_wait=.135
 		"laser": a.laser=not a.laser
 		"mode":
 			if a.weapon_id in ["","Breacher","Sidearm"]:
@@ -464,7 +711,7 @@ func apply_order(id:int,action:String,i:int,j:int,r:bool):
 				var spec: Array=Ammo[w.id]
 				var slot := Armory.ammo_slot(a.bag,w)
 				if slot>=0 and w.get("rounds",spec[3])<spec[3]:
-					start(a,action,(1.1 if action=="emergency" else 2.1)*Armory.stats(w).handling,slot)
+					start(a,action,Armory.reload_seconds(w,action=="emergency"),slot)
 				elif slot<0:
 					sound(a.position,"empty",2,a.peer)
 		"grenade":
@@ -476,8 +723,8 @@ func apply_order(id:int,action:String,i:int,j:int,r:bool):
 				var choice:int=Armory.WEAPONS[i]
 				if not a.bag[choice].is_empty() and choice!=a.selected:
 					a.selected=choice
-					a.automatic=false
-					start(a,"draw",.34)
+					a.automatic=a.bag[choice].id in ["Rifleman","Scout"]
+					start(a,"draw",.17)
 			elif i>=3 and i<=8:
 				var n:=3
 				for k in range(8)+Armory.POCKETS:
@@ -546,10 +793,10 @@ func use(a,i:int,j:int):
 		start(a,"throw",.48,i)
 	elif item.type=="ammunition":
 		if Armory.can_load(a.bag[a.selected],item):
-			start(a,"reload",2.1,i)
+			start(a,"reload",Armory.reload_seconds(a.bag[a.selected]),i)
 	elif item.type=="weapon" and i in [24,25,30]:
 		a.selected=i
-		a.automatic=false
+		a.automatic=item.id in ["Rifleman","Scout"]
 		apply_order(a.peer,"reload",-1,-1,false)
 
 func can_treat(a,j:int,id:String)->bool:
@@ -564,7 +811,9 @@ func start(a,job:String,time:float,i:=-1,j:=-1):
 	a.job=job
 	a.source=i
 	a.target=j
-	if job not in ["extract","breach"]:
+	if job=="throw":
+		sound(a.position,"pin",14,a.peer)
+	elif job not in ["extract","breach","melee"]:
 		sound(a.position,"reload" if job in ["reload","bot_reload","emergency","check","draw"] else "lid",4,a.peer)
 
 func consume(a,i):
@@ -578,8 +827,8 @@ func complete(a):
 	var j:int=a.target
 	var w:Dictionary=a.bag[a.selected]
 	match a.job:
-		"melee","finish":
-			Actions.strike(self,a,a.job=="finish")
+		"finish":
+			Actions.strike(self,a,true)
 		"breach":
 			var d:StaticBody3D=doors[i]
 			if d.visible and a.eye().distance_to(d.position)<2.15:
@@ -617,18 +866,12 @@ func complete(a):
 			for n in maxi(1,ceili(3*ratio)):
 				get_tree().create_timer(.14*n).timeout.connect(sound.bind(a.position,"empty",1))
 		"throw":
-			var end:Vector3=a.eye()+(a.aim-a.eye()).limit_length(12)
-			var hit:=ray(a.eye(),end)
-			end=hit.get("position",end)
-			end=end.move_toward(a.eye(),.2)
-			var ground:=ray(end+Vector3.UP*.4,end+Vector3.DOWN*7,9)
-			end.y=ground.get("position",Vector3.ZERO).y+.2
-			charges.append({"start":a.eye(),"end":end,"time":1.6,"mesh":Art.part(self,a.eye(),Vector3(.2,.13,.2),"545438",true,true)})
-			consume(a,i)
+			throw_grenade(a,i)
 		"extract": resolve(a,true)
 	a.job=""
 
 func simulate(a,dt):
+	a.melee_lock=maxf(0,a.melee_lock-dt)
 	a.cooldown=maxf(0,a.cooldown-dt)
 	a.recoil=move_toward(a.recoil,0,dt*.175)
 	a.stagger=maxf(0,a.stagger-dt)
@@ -648,7 +891,7 @@ func simulate(a,dt):
 		if a.limbs[1]<45 and tick%150==0:
 			sound(a.position,"breath",3,a.peer)
 		var offset:Vector3=a.aim-a.position
-		if Vector2(offset.x,offset.z).length()>.1:
+		if Vector2(offset.x,offset.z).length()>.1 and a.job!="melee":
 			var sway:float=.0045*Armory.stats(a.bag[a.selected]).handling*(1.0+a.concussion*.43+(1-a.stamina)*2)
 			a.rotation.y=atan2(-offset.x,-offset.z)+sin(elapsed*2.35)*sway
 		a.sneaking=bool(a.flags&8)
@@ -667,7 +910,7 @@ func simulate(a,dt):
 		if a.winded:
 			speed*=.76
 		if a.busy>0:
-			speed*=.52
+			speed*=.9 if a.job in ["emergency","reload","draw","melee"] else .52
 		if a.wounds[5]=="Fracture" or a.wounds[6]=="Fracture":
 			speed*=.55
 		if a.stagger>0:
@@ -710,6 +953,9 @@ func simulate(a,dt):
 			complete(a)
 			if not a.active:
 				return
+	if a.auto_load and a.busy<=0:
+		a.auto_load=false
+		apply_order(a.peer,"reload",-1,-1,false)
 	if (a.busy<=0 or a.job=="extract") and a.cooldown<=0 and (a.trigger_wait>0 or (a.flags&64) or (a.flags&1 and a.automatic)):
 		fire(a)
 		a.trigger_wait=0
@@ -733,10 +979,18 @@ func fire(a):
 				a.timer=4
 				a.destination=a.position+a.basis.z*5
 		else:
-			sound(a.position,"empty",2)
+			if Armory.ammo_slot(a.bag,w)>=0:
+				apply_order(a.peer,"reload",-1,-1,false)
+			else:
+				sound(a.position,"empty",2)
+				Actions.message(a,"OUT OF AMMO    /    Switch weapon or use V")
 		return
 	w.rounds-=1
+	if a.peer>0 and w.rounds==0 and Armory.ammo_slot(a.bag,w)>=0:
+		a.auto_load=true
 	a.shot_index+=1
+	if a.peer>0:
+		feedback(a.peer,"kick",[.139 if w.id=="Breacher" else (.055 if w.id in ["Scout","Sidearm"] else .083),a.basis.z])
 	var stats:=Armory.stats(w)
 	var effect:="carbine" if w.id in ["Scout","Sidearm"] else ("rifle" if spec[5]==1 else "shotgun")
 	sound(a.position,"quiet" if stats.quiet else effect,11 if stats.quiet else 36,a.peer)
@@ -747,25 +1001,32 @@ func fire(a):
 	if not obstruction.is_empty():
 		landing=a.position
 	get_tree().create_timer(.31).timeout.connect(drop_case.bind(landing,a.role))
-	var spread:float=(.008 if a.flags&2 else .031)+a.recoil+a.travel.length()*.008+a.suppression*.03
-	a.recoil=minf(.115,a.recoil+(.028 if w.id=="Scout" else .042)*float(stats.recoil))
+	var spread:float=(.003 if a.flags&2 else .009)+a.recoil+a.travel.length()*.003+a.suppression*.012
+	a.recoil=minf(.032,a.recoil+(.016 if w.id=="Scout" else .021)*float(stats.recoil))
 	spread*=float(stats.handling)
 	if a.sneaking:
 		spread*=.7
 	if a.wounds[3]=="Fracture" or a.wounds[4]=="Fracture":
-		spread+=.039
+		spread+=.014
 	if a.peer<0:
 		spread=Brain.STYLE[a.role][3]+a.suppression*.095+a.travel.length()*.02
+	var aim:Vector3=a.memory+Vector3.UP*1.25 if a.peer<0 else shot_point(a)
+	var forward:Vector3=-a.basis.z
+	if a.peer>0:
+		var delta:Vector3=aim-a.eye()
+		delta.y=0
+		if delta.length()>.12:
+			forward=delta.normalized()
 	for pellet in spec[5]:
-		var dir:Vector3=(-a.basis.z).rotated(Vector3.UP,randf_range(-spread,spread)+randf_range(-.012,.012)*spec[5])
+		var scatter:float=randf_range(-.065,.065) if spec[5]>1 and pellet>0 else 0
+		var dir:Vector3=forward.rotated(Vector3.UP,randf_range(-spread,spread)+scatter)
 		var pos:Vector3=a.eye()
-		var aim:Vector3=a.memory+Vector3.UP*1.25 if a.peer<0 else a.aim
 		var distance:=Vector2(pos.x-aim.x,pos.z-aim.z).length()
 		if distance>.5:
 			dir.y=clampf((aim.y-pos.y)/distance,-1.2,1.2)
 			dir=dir.normalized()
 		var excluded:Array[RID]=[a.get_rid()]
-		var damage:float=spec[1]
+		var damage:float=spec[1]*(.66 if a.peer<0 else 1.0)
 		for bounce in 3:
 			var hit:=ray(pos,pos+dir*36,15,excluded)
 			if pellet==0 and bounce==0:
@@ -779,6 +1040,8 @@ func fire(a):
 				break
 			var body=hit.collider
 			if body is Actor:
+				if a.peer<0 and body.peer>0 and not fair_shot(a,body.peer):
+					break
 				var limb:int=[0,1,1,1,2,3,4,5,6].pick_random()
 				var armor:=0
 				if limb==0 and not body.bag[26].is_empty():
@@ -786,14 +1049,11 @@ func fire(a):
 				elif limb in [1,2] and not body.bag[27].is_empty():
 					armor=3
 				var protection:=.32 if armor>spec[2] else (.71 if armor>0 and armor==spec[2] else 1.0)
-				a.hits[body.role]=int(a.hits.get(body.role,0))+1
-				body.stagger=.124 if body.peer>0 else .19
-				body.wound(limb,int(damage*protection*(2.5 if limb==0 else 1)))
+				if body.peer<0 and a.peer>0:
+					protection=.74 if armor>spec[2] else (.91 if armor>0 and armor==spec[2] else 1.0)
+				body.stagger=.066 if body.peer>0 else .23
+				inflict(a,body,limb,int(damage*protection*(2.5 if limb==0 else 1)),limb==0)
 				mark(body.position,"651e19",.42)
-				if not body.active:
-					if body.peer<0:
-						a.kills+=1
-					resolve(body,false)
 				break
 			if pellet==0:
 				var material:String=body.get_meta("surface","wood" if body.collision_layer==4 else "concrete")
@@ -823,6 +1083,8 @@ func pressure(shooter,origin:Vector3,end:Vector3):
 			other.suppression=minf(1,other.suppression+.4*(1-d/1.14))
 			if other.peer<0:
 				Brain.investigate(other,origin,.65)
+			elif d>.32:
+				feedback(other.peer,"sound",[point,"whizz"])
 
 func floor_at(pos:Vector3)->String:
 	if pos.y>.17:
@@ -845,20 +1107,47 @@ func drop_case(pos:Vector3,role:String):
 	mark(pos,"b88c41",.073)
 	sound(pos,"case/"+floor_at(pos)+"/"+role,2)
 
+func paint(pos:Vector3,color:String,size:float):
+	surface_marks.append(Impact.surface_mark(self,pos,color,size))
+	if surface_marks.size()>400:
+		var old:MeshInstance3D=surface_marks.pop_front()
+		old.queue_free()
+
 func mark(pos:Vector3,color:String,size:float):
 	pos.y=maxf(.04,pos.y)
-	Art.part(self,pos,Vector3(size,size*.45,size),color,false,true)
+	paint(pos,color,size)
 	events.append([pos,color,size])
 
 func sound(pos:Vector3,kind:String,radius:float,source:=0):
 	play_event(pos,kind)
-	events.append([pos,kind])
+	var effect:=kind.get_slice("/",0)
+	var unit=actors.get(source)
+	if unit and unit.peer<0 and effect in ["alert","step","rifle","shotgun","carbine","quiet","reload","pin"]:
+		var type:="steps" if effect in ["step","reload"] else ("alert" if effect in ["alert","pin"] else "shots")
+		if type!="steps" or elapsed>=unit.next_ping:
+			for p in actors.values():
+				if p.peer<0 or not p.active:
+					continue
+				var distance:float=p.position.distance_to(pos)
+				if distance>(9.0 if type=="steps" else 15.0) or (type=="steps" and distance<4 and sees(p,unit)):
+					continue
+				var bearing:=snappedf(atan2(pos.z-p.position.z,pos.x-p.position.x),PI/4.0)
+				feedback(p.peer,"noise",[bearing,type])
+			unit.next_ping=elapsed+.54
+	# Keep distant firefights audible without attracting the entire floor.
+	radius=minf(radius,12 if effect in ["blast","rifle","shotgun","carbine"] else 7)
+	if effect=="alert":
+		radius=0
+	if NetworkManager.guest and kind.get_slice("/",0) in ["alert","pin","incoming","bounce","rifle","shotgun","carbine","quiet","blast"]:
+		feedback(NetworkManager.guest,"sound",[pos,kind])
+	else:
+		events.append([pos,kind])
 	for a in actors.values():
 		if a.peer>=0 or not a.active or (actors.has(source) and not Brain.hostile(a,actors[source])) or a.position.distance_to(pos)>=radius:
 			continue
 		var reach:=radius
 		if Engine.is_in_physics_frame() and not clear(a.eye(),pos+Vector3.UP*.85):
-			reach*=.45
+			reach*=.36
 		if a.position.distance_to(pos)<reach:
 			Brain.investigate(a,pos,1.0-a.position.distance_to(pos)/reach)
 
@@ -881,7 +1170,45 @@ func play_event(pos:Vector3,kind:String):
 	tween.tween_callback(wave.queue_free)
 
 func resolve(a,escaped:bool):
+	if a.state=="FINISHED":
+		return
+	if not escaped and not a.abandoned:
+		var attacker=actors.get(a.last_attacker)
+		var fresh:bool=attacker!=null and elapsed-a.last_hit_at<9.0
+		if a.peer<0 and fresh and attacker.peer>0 and attacker.active:
+			attacker.kills+=1
+			attacker.chain=attacker.chain+1 if elapsed<=attacker.chain_until else 1
+			attacker.chain_until=elapsed+Actor.CHAIN_WINDOW
+			attacker.peak_chain=maxi(attacker.peak_chain,attacker.chain)
+			var bonus:=mini(75,(attacker.chain-1)*25)
+			attacker.chain_xp+=bonus
+			var detail:String=a.last_hit_weapon if a.last_hit_weapon in ["Melee","Takedown","Grenade"] else ("Headshot" if a.last_hit_part==0 else "Kill")
+			feedback(attacker.peer,"elimination",[a.role,detail,attacker.kills,attacker.chain,105+bonus])
+		if a.peer>0:
+			a.cause="Blood loss" if not fresh or elapsed-a.last_hit_at>.15 else "%s    /    %s    ·    %s    ·    %d m"%[attacker.role if attacker!=a else "Self",a.last_hit_weapon,Actor.PARTS[a.last_hit_part],a.last_hit_distance]
 	Outcome.resolve(self,a,escaped)
+	if a.peer>0 and not escaped and not a.abandoned:
+		feedback(a.peer,"down",[a.profile.report])
+
+func show_loss(report:Dictionary,settled:bool):
+	if loss_panel==null:
+		ui.visible=false
+		ui.popup.hide()
+		ui.abandon.hide()
+		hud.visible=false
+		Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+		AudioManager.duck(4.0)
+		AudioManager.confirm("down")
+		loss_panel=preload("res://scripts/ui/raid_loss.gd").new()
+		add_child(loss_panel)
+		loss_panel.install(report)
+		loss_panel.leave.connect(NetworkManager.return_to_lobby)
+	if settled:
+		loss_panel.ready_for_report(report)
+
+func stage_report(report:Dictionary):
+	ending=true
+	show_loss(report,true)
 
 func check_end():
 	for a in actors.values():
@@ -918,8 +1245,8 @@ func snapshot(id:int)->Dictionary:
 	var grenades:=[]
 	for bomb in charges:
 		if clear(p.eye(),bomb.mesh.position):
-			grenades.append(bomb.mesh.position)
-	return {"actors":views,"boxes":boxes,"choices":Actions.options(self,p),"notice":[p.note,p.note_left],"locked":[doors[0].get_meta("locked"),doors[1].get_meta("locked")],"doors":[doors[0].visible,doors[1].visible],"breach":[doors[0].has_meta("breached"),doors[1].has_meta("breached")],"power":power,"events":fx,"active":p.active,"limbs":p.limbs,"wounds":p.wounds,"pain":p.pain,"stress":p.suppression,"grenades":grenades,"job":p.job}
+			grenades.append([bomb.mesh.position,bomb.time])
+	return {"actors":views,"boxes":boxes,"melee":p.melee_lock<=0 and Actions.close_target(self,p)!=null,"choices":Actions.options(self,p),"notice":[p.note,p.note_left],"locked":[doors[0].get_meta("locked"),doors[1].get_meta("locked")],"doors":[doors[0].visible,doors[1].visible],"breach":[doors[0].has_meta("breached"),doors[1].has_meta("breached")],"power":power,"events":fx,"active":p.active,"limbs":p.limbs,"wounds":p.wounds,"pain":p.pain,"stress":p.suppression,"grenades":grenades,"job":p.job}
 
 func render_state(s:Dictionary):
 	while remote_grenades.size()<s.grenades.size():
@@ -927,7 +1254,8 @@ func render_state(s:Dictionary):
 	for i in remote_grenades.size():
 		remote_grenades[i].visible=i<s.grenades.size()
 		if i<s.grenades.size():
-			remote_grenades[i].position=s.grenades[i]
+			remote_grenades[i].position=s.grenades[i][0]
+			remote_grenades[i].set_meta("time",s.grenades[i][1])
 	for i in 2:
 		doors[i].set_meta("locked",s.locked[i])
 		if s.breach[i]:
@@ -953,9 +1281,13 @@ func render_state(s:Dictionary):
 			crates[k]={"mesh":Art.crate(self,b[0],b[1],b[3]),"items":[],"kind":b[1],"pos":b[0],"known":true}
 		if s.boxes[k][2]:
 			Art.searched(crates[k].mesh)
+	if player==null:
+		camera.position=actors[local].position+Vector3.UP*24
 	player=actors[local]
 	player.active=s.active
+	player.visible=player.active
 	remote_options=s.choices
+	hud.in_reach=s.melee
 	player.note=s.notice[0]
 	player.note_left=s.notice[1]
 	player.job=s.job
@@ -977,13 +1309,13 @@ func render_state(s:Dictionary):
 			else:
 				Impact.sparks(self,e[0],e[2])
 		else:
-			Art.part(self,e[0],Vector3(e[2],e[2]*.45,e[2]),e[1],false,true)
+			paint(e[0],e[1],e[2])
 	update_ui(player)
 
 func update_ui(a):
-	if not a.active:
+	if not a.active or loss_panel:
 		ui.visible=false
-		if not alert_light:
+		if not alert_light and not loss_panel:
 			alert_light=true
 			var label:=Label.new()
 			label.text="Raid ended for you. Waiting for partner."

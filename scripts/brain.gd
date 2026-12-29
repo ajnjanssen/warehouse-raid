@@ -2,8 +2,8 @@ extends RefCounted
 
 # Reaction delay, maximum burst, pause between volleys, cone half angle.
 const STYLE={
-	"Scav":[.79,2,.92,.16],"PMC":[.5,3,.6,.078],"Raider":[.45,4,.63,.089],
-	"Guard":[.48,3,.62,.086],"Boss":[.39,4,.52,.064]
+	"Scav":[.92,2,1.31,.155],"PMC":[.68,3,1.07,.098],"Raider":[.63,3,.94,.096],
+	"Guard":[.65,3,1.01,.094],"Boss":[.57,4,.87,.084]
 }
 
 const FACTIONS={"Operator":"team","PMC":"contract","Scav":"local","Guard":"local","Boss":"local","Raider":"raiders"}
@@ -12,11 +12,11 @@ static func hostile(a,b)->bool:
 	return a!=b and FACTIONS[a.role]!=FACTIONS[b.role]
 
 static func investigate(a,noise:Vector3,strength:float):
-	if a.state not in ["PATROL","SEARCH","INVESTIGATE","SUSPICIOUS"]:
+	if a.post.distance_to(noise)>10.0 or a.state not in ["PATROL","SEARCH","INVESTIGATE","SUSPICIOUS"]:
 		return
 	if a.state=="SEARCH" and a.timer>3 and strength<.5:
 		return
-	var error:float=(1.0-strength)*1.7
+	var error:float=(1.0-strength)*2.1
 	a.memory=Vector3(noise.x+randf_range(-error,error),noise.y,noise.z+randf_range(-error,error))
 	if a.state!="SUSPICIOUS" and a.state!="INVESTIGATE":
 		a.state="SUSPICIOUS"
@@ -25,6 +25,8 @@ static func investigate(a,noise:Vector3,strength:float):
 
 static func volley(world,a,aim:Vector3,profile:Array):
 	if a.cooldown>0 or a.busy>0 or a.stagger>0 or a.volley_delay>0:
+		return
+	if a.contact_id>0 and (not world.fair_shot(a,a.contact_id) or not world.has_opening(a,a.contact_id)):
 		return
 	var line:Vector3=aim+Vector3.UP*1.25-a.eye()
 	line.y=0
@@ -53,10 +55,12 @@ static func update(world,a,dt:float):
 	a.fatigue=maxf(0,a.fatigue-dt)
 	a.velocity=Vector3.ZERO
 	for p in world.actors.values():
-		if not p.active or not hostile(a,p):
+		if not p.active or not hostile(a,p) or (p.peer>0 and world.insertion_safe(p)):
 			continue
 		var delta:Vector3=p.eye()-a.eye()
 		var d:=delta.length()
+		if p.peer>0 and d>9.2 and p.post.distance_to(p.position)<5.5 and p.shot_index==0:
+			continue
 		if d>=best or not world.clear(a.eye(),p.eye()):
 			continue
 		var dot:float=-a.basis.z.dot(delta.normalized())
@@ -118,10 +122,10 @@ static func update(world,a,dt:float):
 	match a.state:
 		"PATROL":
 			if a.timer<=0:
-				a.destination=Vector3(randf_range(-19,32),0,randf_range(-14,23))
-				if a.role=="Raider" and (a.position.y>2.9 or randf()<.2):
+				a.destination=a.post+Vector3(randf_range(-4.3,4.3),0,randf_range(-4.1,4.1))
+				if a.post.y>2.9:
 					a.destination=Vector3(randf_range(-4.4,4.4),3.2,0)
-				a.timer=randf_range(6,14)
+				a.timer=randf_range(4,8)
 			if a.destination.distance_to(a.position)<.8 or (a.timer>4 and sin(a.timer*1.6+a.peer)>.93):
 				a.rotate_y(dt*.72)
 			else:
@@ -133,6 +137,8 @@ static func update(world,a,dt:float):
 				a.timer=6
 		"ALERT": face(a,a.memory,dt)
 		"COMBAT":
+			var engaging:bool=target!=null and target.peer>0
+			var holding:bool=engaging and (target.job in ["reload","emergency"] or not world.has_opening(a,target.peer))
 			if a.timer<=0:
 				a.timer=randf_range(2,4)
 				a.destination=a.position
@@ -143,15 +149,23 @@ static func update(world,a,dt:float):
 						a.destination=point
 						break
 				if not scav and a.destination==a.position:
-					a.destination=a.position.lerp(a.memory,.22)+side*2
-			if a.timer>1.3 and (a.role!="Guard" or (int(world.tick)/120)%2==(absi(a.peer)/2)%2):
+					a.destination=a.position+side*1.65
+			if not holding and a.stagger<=0 and best>3.5 and a.timer>1.3 and (a.role!="Guard" or (int(world.tick)/120)%2==(absi(a.peer)/2)%2):
 				walk(world,a,a.destination,2.1,dt,false)
 			face(a,a.memory,dt)
 			var lean:float=.4 if a.peer%2==0 else -.4
 			var origin:Vector3=a.position+Vector3.UP*1.25
 			a.lean=lean if not scav and world.clear(origin,origin+a.basis.x*lean) else 0
 			if target and world.clear(a.eye(),target.eye()):
-				volley(world,a,a.memory,profile)
+				if holding:
+					a.velocity=Vector3.ZERO
+					if world.has_opening(a,target.peer) and world.fair_shot(a,target.peer):
+						volley(world,a,a.memory,profile)
+				elif engaging and not world.fair_shot(a,target.peer):
+					if best>6.0 and a.post.distance_to(a.position)<5.0 and a.stagger<=0:
+						walk(world,a,target.position,1.08,dt,false)
+				elif not world.try_grenade(a,target,best):
+					volley(world,a,a.memory,profile)
 		"SEARCH","INVESTIGATE","RETREAT":
 			a.lean=0
 			if a.state=="SEARCH" and a.timer>4:
@@ -159,7 +173,12 @@ static func update(world,a,dt:float):
 				if not scav and a.timer>4.68 and a.suppression<.5:
 					volley(world,a,a.memory,profile)
 			else:
-				walk(world,a,a.destination if a.state=="RETREAT" else a.memory,2.7 if a.state=="RETREAT" else 1.7,dt)
+				if a.state=="RETREAT":
+					walk(world,a,a.destination,2.65,dt)
+				elif a.position.distance_to(a.memory)>2.7 and a.position.distance_to(a.post)<6.2:
+					walk(world,a,a.memory,1.34,dt)
+				else:
+					face(a,a.memory,dt)
 			if a.timer<=0:
 				a.state="PATROL"
 
@@ -179,6 +198,8 @@ static func approach(a,goal:Vector3,speed:float,dt:float,turn:bool):
 			face(a,goal,dt)
 
 static func walk(world,a,goal:Vector3,speed:float,dt:float,turn:=true):
+	if a.state!="RETREAT" and a.post.y<1.0 and goal.y<1.0:
+		goal=a.post+(goal-a.post).limit_length(6.5)
 	var on_deck:bool=a.position.y>3.04
 	var high:=goal.y>1.7
 	if on_deck:

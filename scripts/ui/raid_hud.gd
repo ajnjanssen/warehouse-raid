@@ -4,12 +4,25 @@ var hint:=Label.new()
 var weapon:=Label.new()
 var slots:=Label.new()
 var notice:=Label.new()
+var in_reach:=false
+var kill_line:=Label.new()
+var kill_text:=""
+var kill_time:=0.0
 var rows:Array=[]
 var cursor:=0
+var chart:=preload("res://scripts/ui/trauma_chart.gd").new()
+var impacts:=preload("res://scripts/ui/combat_feedback.gd").new()
+var injury:=Label.new()
+var local_text:=""
+var local_until:=0.0
 
 func _ready():
 	layer=2
-	for label in [hint,weapon,slots,notice]:
+	add_child(impacts)
+	chart.compact=true
+	add_child(chart)
+	chart.size=Vector2(79,152)
+	for label in [hint,weapon,slots,notice,injury,kill_line]:
 		add_child(label)
 		label.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		label.add_theme_font_size_override("font_size",14)
@@ -26,6 +39,27 @@ func _ready():
 	weapon.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	notice.set_anchors_preset(Control.PRESET_CENTER_TOP)
 
+	kill_line.add_theme_font_size_override("font_size",19)
+	kill_line.add_theme_color_override("font_color",Color("ffdb88"))
+	var band:=kill_line.get_theme_stylebox("normal") as StyleBoxFlat
+	band.bg_color=Color("161711ec")
+	band.border_color=Color("f79f50")
+	band.border_width_left=4
+	band.border_width_right=4
+	band.content_margin_left=18
+	band.content_margin_right=18
+
+func eliminated(data:Array):
+	kill_time=2.1
+	impacts.restart_chain(data[3])
+	kill_text="×   %s DOWN     /     %s"%[str(data[0]).to_upper(),str(data[1]).to_upper()]
+	if data[3]>1:
+		kill_text+="     %d× CHAIN"%data[3]
+	kill_text+=("     %02d TOTAL"%data[2]) if NetworkManager.practice else ("     +%d XP"%data[4])
+
+func _process(dt):
+	kill_time=maxf(0,kill_time-dt)
+
 func scroll(direction:int):
 	if rows.size()>1:
 		cursor=posmod(cursor+direction,rows.size())
@@ -39,23 +73,61 @@ func line(label:Label,value:String,at:Vector2):
 	label.position=at.clamp(Vector2(8,8),screen-label.size-Vector2(8,8))
 
 func update(world,a,options:Array):
-	visible=a.active and not world.ui.visible
+	visible=a.active and not world.ui.visible and not world.loss_panel
+	var mode:=Input.MOUSE_MODE_HIDDEN if visible else Input.MOUSE_MODE_VISIBLE
+	if Input.mouse_mode!=mode:
+		Input.mouse_mode=mode
 	if not visible or a.bag.size()<Armory.SIZE:
 		return
 	var size:=get_viewport().get_visible_rect().size
+	impacts.camera=world.camera
+	impacts.center=a.position
+	impacts.aim_cursor=world.aim_cursor
+	impacts.reticle(a,world.actors,Armory.count(a.bag[a.selected]))
+	if not impacts.warnings.is_empty():
+		impacts.warnings.clear()
+		impacts.queue_redraw()
+	for bomb in world.charges:
+		if a.position.distance_to(bomb.mesh.position)<9 and world.clear(a.eye(),bomb.mesh.position):
+			impacts.warnings.append([bomb.mesh.position,bomb.time])
+	for bomb in world.remote_grenades:
+		if bomb.visible and a.position.distance_to(bomb.position)<9:
+			impacts.warnings.append([bomb.position,bomb.get_meta("time",1.0)])
+	chart.position=Vector2(19,size.y-217)
+	chart.sync(a.limbs,a.wounds)
+	var wounds:PackedStringArray=[]
+	for i in 7:
+		if a.limbs[i]==0 or a.wounds[i]!="":
+			wounds.append("%s   /   %s"%[a.PARTS[i],"BLACKED" if a.limbs[i]==0 else a.wounds[i].to_upper()])
+	line(injury,"\n".join(wounds),Vector2(106,size.y-92-wounds.size()*20))
+	injury.modulate=Color("ffad97")
 	if options!=rows:
 		cursor=0
 		rows=options
 	var text:=""
 	if a.busy>0:
-		text="%s    %.1f s"%[a.job.capitalize(),a.busy]
+		if a.job not in ["melee","reload","emergency"]:
+			text="%s    %.1f s"%[a.job.capitalize(),a.busy]
 	else:
 		for i in rows.size():
 			text+=("[F]   " if i==cursor else "       ")+str(rows[i][0])+"\n"
 		if rows.size()>1:
 			text+="Scroll to select"
+	if in_reach and a.melee_lock<=0 and a.job!="finish":
+		text="[V / MMB]   TAKEDOWN\n"+text
+		hint.add_theme_color_override("font_color",Color("ffcb73"))
+	else:
+		hint.remove_theme_color_override("font_color")
 	line(hint,text.strip_edges(),world.camera.unproject_position(a.position)+Vector2(72,-43))
-	line(notice,a.note if a.note_left>0 else "",Vector2(size.x*.5-110,26))
+	var caption:String=local_text if world.elapsed<local_until else (a.note if a.note_left>0 else "")
+	line(notice,caption,Vector2(size.x*.5-110,26))
+	notice.position.x=(size.x-notice.size.x)*.5
+	if kill_time>0:
+		line(kill_line,kill_text,Vector2(0,(71 if notice.visible else 22)-12*exp((kill_time-2.1)*12)))
+		kill_line.position.x=(size.x-kill_line.size.x)*.5
+		kill_line.modulate.a=smoothstep(0,.35,kill_time)
+	else:
+		kill_line.hide()
 	var ready:=[]
 	for i in range(8)+Armory.POCKETS:
 		var it:Dictionary=a.bag[i]
@@ -71,3 +143,6 @@ func update(world,a,options:Array):
 		stance+="  ·  TIRED"
 	line(weapon,stance+"    /    "+info,Vector2(size.x-380,size.y-55))
 	weapon.position.x=size.x-weapon.size.x-19
+
+func _exit_tree():
+	Input.mouse_mode=Input.MOUSE_MODE_VISIBLE

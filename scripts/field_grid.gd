@@ -1,5 +1,6 @@
 extends CanvasLayer
 
+const Chart=preload("res://scripts/ui/trauma_chart.gd")
 const FieldArt=preload("res://scripts/ui/field_art.gd")
 const Actor=preload("res://scripts/player_3d.gd")
 const Armory=preload("res://scripts/armory.gd")
@@ -196,7 +197,7 @@ func setup(context,is_menu:=false):
 		forfeit.text="END PRACTICE" if NetworkManager.practice else "ABANDON"
 		forfeit.pressed.connect(func():abandon.popup_centered())
 		nav.add_child(forfeit)
-		abandon.dialog_text="Leave this raid? Only items in the secure row will survive."
+		abandon.dialog_text="Leave this raid? The pouch, armband and scabbard stay with you."
 		abandon.title="Abandon raid"
 		abandon.ok_button_text="Leave raid"
 		if NetworkManager.practice:
@@ -490,9 +491,40 @@ func refresh():
 		else:
 			tray(storage,container_title,other,0,other.size(),3,100,Vector2(170,68))
 	elif page==1:
-		grid=section("DROP MEDICAL SUPPLIES ON A LIMB",1)
+		info.text="Drag medicine onto the body or select a treatment.    Red marks wounds.    Black marks a disabled limb.    H closes Health."
+		var chart:=Chart.new()
+		chart.bind(self)
+		chart.sync(limbs,wounds)
+		body.add_child(chart)
+		grid=section("HEALTH    /    DRAG MEDICINE TO A LIMB",1)
 		for i in limbs.size():
-			cell(grid,-1-i,"%s   %d%%   %s"%[Actor.PARTS[i],limbs[i],wounds[i]],410)
+			var state:String=wounds[i].to_upper()
+			if limbs[i]<=0:
+				state="BLACKED" if state.is_empty() else "BLACKED  /  "+state
+			var row:Button=cell(grid,-1-i,"    %s    ·    %d / 100     %s"%[Actor.PARTS[i].to_upper(),limbs[i],state],428)
+			row.alignment=HORIZONTAL_ALIGNMENT_LEFT
+			row.add_theme_font_size_override("font_size",14)
+			var style:=StyleBoxFlat.new()
+			style.bg_color=Color("2a302d") if limbs[i]>0 else Color("080908")
+			style.border_width_left=6
+			style.border_color=Chart.tint(limbs[i]) if limbs[i]>0 else Color("f25d4a")
+			row.add_theme_stylebox_override("normal",style)
+			row.add_theme_color_override("font_color",Color("ff9c8a") if limbs[i]<70 else Color("dedcce"))
+		var meds:=section("TREATMENT",1)
+		for i in limbs.size():
+			var supply:String={"Bleed":"bandage","Heavy bleed":"tourniquet","Fracture":"splint"}.get(wounds[i],"medkit" if limbs[i]<100 else "")
+			var treat:=Button.new()
+			treat.custom_minimum_size=Vector2(139,61)
+			treat.add_theme_font_size_override("font_size",13)
+			meds.add_child(treat)
+			if supply.is_empty():
+				treat.text="Healthy"
+				treat.disabled=true
+			else:
+				var k:int=host.find(host.player,supply)
+				treat.text=("Use " if k>=0 else "Need ")+supply.capitalize()
+				treat.disabled=k<0
+				treat.pressed.connect(func():act("use",k,i))
 	else:
 		grid=section("FIELD ORDERS",1)
 		for id in GameManager.active_quests():
@@ -523,7 +555,7 @@ func build_panel():
 	box.add_child(FieldArt.picture(w.id,112))
 	var stats:=Armory.stats(w)
 	var label:=Label.new()
-	label.text="Ergo %d     Recoil %d%%     Reload %.2fs     Length +%.0f cm"%[stats.ergo,roundi(stats.recoil*100),2.1*stats.handling,stats.length*100]
+	label.text="Ergo %d     Recoil %d%%     Reload %.2fs     Length +%.0f cm"%[stats.ergo,roundi(stats.recoil*100),Armory.reload_seconds(w),stats.length*100]
 	box.add_child(label)
 	for part in ["suppressor","barrel","handguard","stock","grip","device"]:
 		var btn:=Button.new()

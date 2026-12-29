@@ -36,6 +36,24 @@ var weapon_id:=""
 var outfit:=0
 var recoil:=0.0
 var kills:=0
+const CHAIN_WINDOW:=6.0
+const HEALTH={"Scav":72,"PMC":100,"Guard":105,"Raider":118,"Boss":158}
+var vitality:=100
+var post:=Vector3.ZERO
+var melee_lock:=0.0
+var chain:=0
+var peak_chain:=0
+var chain_until:=0.0
+var chain_xp:=0
+var last_attacker:=0
+var last_hit_at:=-20.0
+var last_hit_part:=1
+var last_hit_weapon:=""
+var last_hit_distance:=0
+var cause:=""
+var abandoned:=false
+var next_ping:=0.0
+var auto_load:=false
 var policy_ids:Array=[]
 var damage:=[0,0,0,0,0,0,0]
 var hits:Dictionary={}
@@ -71,6 +89,8 @@ var dust := CPUParticles3D.new()
 var smoke := CPUParticles3D.new()
 
 func _ready():
+	vitality=HEALTH.get(role,100)
+	post=position
 	collision_layer = 2
 	collision_mask = 15
 	floor_snap_length=.46
@@ -174,12 +194,16 @@ func wound(index: int,amount: int):
 	pain = 1
 	if amount>10:
 		wounds[index] = "Fracture" if index>=3 and randf()<.35 else ("Heavy bleed" if amount>38 else "Bleed")
-	if limbs[0]<=0 or limbs[1]<=0 or limbs.reduce(func(a,b):return a+b)<380:
+	if peer<0:
+		# Limb wounds still affect the AI. Every hit also counts toward incapacitation.
+		vitality=maxi(0,vitality-amount)
+		active=vitality>0
+	elif limbs[0]<=0 or limbs[1]<=0 or limbs.reduce(func(a,b):return a+b)<380:
 		active = false
 
 func view() -> Array:
 	return [position,rotation.y,role,travel,lamp,laser,lean,sneaking,busy,shot_index,
-		weapon_id,outfit,stride,flags&2,job,job_length,selected,automatic,mods,stunned,stamina,concussion]
+		weapon_id,outfit,stride,flags&2,job,job_length,selected,automatic,mods,stunned,stamina,concussion,vitality]
 
 func display(v: Array):
 	position=v[0]
@@ -203,3 +227,4 @@ func display(v: Array):
 	stunned=v[19]
 	stamina=v[20]
 	concussion=v[21]
+	vitality=v[22]

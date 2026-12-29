@@ -48,10 +48,10 @@ static func resolve(world,a,escaped:bool):
 	if a.peer<0:
 		return
 	a.profile.gear=a.bag
-	var reward:int=a.kills*105+(230 if escaped else 0)+found.size()*20
+	var reward:int=a.kills*105+a.chain_xp+(230 if escaped else 0)+found.size()*20
 	a.profile.xp=int(a.profile.get("xp",0))+reward
 	a.profile.report={"result":"EXTRACTED" if escaped else "LOST IN ACTION","kills":a.kills,"shots":a.shot_index,"secured":secured,
-		"xp":reward,"found":found,"hits":a.hits,"damage":a.damage,"insured":[],"seconds":int(world.elapsed),"rep":a.profile.reputation.duplicate()}
+		"xp":reward,"chain":a.peak_chain,"chain_xp":a.chain_xp,"cause":a.cause,"abandoned":a.abandoned,"found":found,"hits":a.hits,"damage":a.damage,"insured":[],"seconds":int(world.elapsed),"rep":a.profile.reputation.duplicate()}
 	if not NetworkManager.practice:
 		save(a)
 		SaveManager.world.flags.last_exit="extracted" if escaped else "lost"

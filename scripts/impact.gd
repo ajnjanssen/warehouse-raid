@@ -49,3 +49,21 @@ static func eject(world,pos:Vector3,right:Vector3):
 	casing.linear_velocity=right*randf_range(1.2,2.1)+Vector3.UP*.56
 	casing.angular_velocity=Vector3(10,6,9)
 	world.get_tree().create_timer(3.0).timeout.connect(casing.queue_free)
+
+static func surface_mark(parent:Node3D,pos:Vector3,color:String,size:float)->MeshInstance3D:
+	if color not in ["581f18","651e19","611c15"]:
+		return Art.part(parent,pos,Vector3(size,size*.45,size),color,false,true)
+	var decal:=MeshInstance3D.new()
+	var shape:=PlaneMesh.new()
+	shape.size=Vector2.ONE*size*2.7
+	decal.mesh=shape
+	decal.position=pos+Vector3.UP*.009
+	decal.rotation.y=fposmod(pos.x*39.79+pos.z*24.36,TAU)
+	decal.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat:=ShaderMaterial.new()
+	mat.shader=preload("res://shaders/impact_stain.gdshader")
+	mat.set_shader_parameter("tint",Color(color))
+	mat.set_shader_parameter("seed_value",fposmod(pos.x*9.4+pos.z*12.3,61.0))
+	decal.material_override=mat
+	parent.add_child(decal)
+	return decal

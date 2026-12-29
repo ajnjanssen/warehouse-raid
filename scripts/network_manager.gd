@@ -203,10 +203,18 @@ func begin(map: int,data: Dictionary):
 	get_tree().change_scene_to_file("res://scenes/raid_3d.tscn")
 
 @rpc("any_peer","unreliable_ordered")
-func controls(move: Vector2,aim: Vector3,flags: int):
+func controls(move: Vector2,aim: Vector3,flags: int,view:Vector4):
 	var scene := get_tree().current_scene
 	if multiplayer.is_server() and multiplayer.get_remote_sender_id()==guest and scene and scene.has_method("control") and move.is_finite() and aim.is_finite():
+		if view.is_finite():
+			scene.set_partner_view(view)
 		scene.control(guest,move.limit_length(),aim,flags)
+
+@rpc("authority","reliable")
+func combat_event(kind:String,data:Array):
+	var scene:=get_tree().current_scene
+	if running and scene and scene.has_method("local_effect"):
+		scene.local_effect(kind,data)
 
 @rpc("any_peer","reliable")
 func order(action: String,a: int,b: int,rotated: bool):
@@ -224,7 +232,7 @@ func equipment(gear:Array,container:int,contents:Array):
 @rpc("authority","unreliable_ordered")
 func frame(packet:PackedByteArray,raw_size:int):
 	var scene:=get_tree().current_scene
-	if raw_size<=0 or raw_size>262144 or not scene or not scene.has_method("render_state"):
+	if not running or raw_size<=0 or raw_size>262144 or not scene or not scene.has_method("render_state"):
 		return
 	var state=bytes_to_var(packet.decompress(raw_size,FileAccess.COMPRESSION_DEFLATE))
 	if state is Dictionary:
@@ -237,23 +245,32 @@ func frame(packet:PackedByteArray,raw_size:int):
 
 @rpc("authority","reliable")
 func finish(data: Dictionary):
+	# Settle both peers before either leaves the results screen. The guest can
+	# already be in the lobby changing gear while the host reads their report.
 	raid_plan={}
 	inventory_update=[]
+	pending={}
+	running=false
+	ready_guest=false
 	if practice:
 		last_practice="Practice   /   %d kills   ·   %d shots    /    Gear restored, no loot saved."%[data.report.kills,data.report.shots]
-		practice=0
-		pending={}
-		running=false
-		get_tree().change_scene_to_file("res://scenes/start_screen.tscn")
+	else:
+		just_finished=true
+		GameManager.restore(data)
+		GameManager.save_state()
+	var scene:=get_tree().current_scene
+	if data.report.result=="LOST IN ACTION" and not data.report.get("abandoned",false) and scene and scene.has_method("stage_report"):
+		scene.stage_report(data.report)
 		return
-	pending={}
-	running = false
-	ready_guest = false
-	just_finished=true
-	GameManager.restore(data)
-	GameManager.save_state()
-	get_tree().change_scene_to_file("res://scenes/start_screen.tscn")
+	return_to_lobby()
 
+func return_to_lobby(retry:=false):
+	var repeat_mode:=practice
+	practice=0
+	get_tree().change_scene_to_file("res://scenes/start_screen.tscn")
+	if retry and repeat_mode:
+		await get_tree().scene_changed
+		launch(location,repeat_mode)
 
 func mirror(op:String,x:="",y:="",i:=-1,j:=-1,r:=false):
 	if not multiplayer.is_server():

@@ -31,10 +31,19 @@ static func count(item:Dictionary) -> int:
 static func ammo_slot(bag:Array,weapon:Dictionary) -> int:
 	if not specs.has(weapon.get("id","")):
 		return -1
+	var best:=-1
+	var most:=0
+	var needed:=capacity(weapon.id)
 	for i in carried(bag):
-		if bag[i].get("id","")==specs[weapon.id][0] and count(bag[i])>0:
+		if bag[i].get("id","")!=specs[weapon.id][0]:
+			continue
+		var rounds:=count(bag[i])
+		if rounds>=needed:
 			return i
-	return -1
+		if rounds>most:
+			best=i
+			most=rounds
+	return best
 
 static func reserve(bag:Array,weapon:Dictionary) -> int:
 	var total:=0
@@ -94,6 +103,10 @@ static func description(item:Dictionary) -> String:
 	if item.has("policy"):
 		desc+="   ·   Insured"
 	return desc+"   ·   %.2f kg"%(item.weight*item.quantity)
+
+static func reload_seconds(w:Dictionary,emergency:=false)->float:
+	var seconds:float={"Rifleman":1.02,"Scout":.85,"Sidearm":.69,"Breacher":1.18}.get(w.get("id",""),1.0)
+	return seconds*float(stats(w).handling)*(.59 if emergency else 1.0)
 
 static func stats(w:Dictionary)->Dictionary:
 	var bits:Array=w.get("mods",["device"] if specs.has(w.get("id","")) else [])

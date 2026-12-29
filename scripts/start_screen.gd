@@ -51,6 +51,8 @@ func _ready() -> void:
 		_show_report()
 		if NetworkManager.just_finished:
 			NetworkManager.just_finished=false
+			if GameManager.raid_report.result=="EXTRACTED":
+				AudioManager.confirm("extract")
 			_debrief()
 	elif GameManager.first_issue:
 		message_label.text="Field kit issued. Spare weapons and ammunition are in your stash."
@@ -85,6 +87,12 @@ func _build_shell() -> void:
 	money_label = Label.new()
 	money_label.add_theme_font_size_override("font_size", 18)
 	money_label.add_theme_color_override("font_color", ACCENT_COLOR)
+	var settings:=Button.new()
+	settings.text="  AUDIO & EFFECTS  "
+	settings.custom_minimum_size.x=168
+	settings.pressed.connect(_settings)
+	header.add_child(settings)
+	header.add_theme_constant_override("separation",19)
 	header.add_child(money_label)
 	_update_money()
 
@@ -171,6 +179,7 @@ func _add_navigation(parent: VBoxContainer, title: String, action: Callable) -> 
 	parent.add_child(button)
 
 func _clear_page() -> void:
+	AudioManager.monitor=false
 	current_page=""
 	for child in page_root.get_children():
 		page_root.remove_child(child)
@@ -324,6 +333,97 @@ func _tile(item:Dictionary,side:int)->Button:
 	tile.pressed.connect(_equip)
 	return tile
 
+func _settings():
+	_clear_page()
+	current_page="settings"
+	page_root.add_child(_section_label("AUDIO & EFFECTS    /    PERSONAL SETTINGS"))
+	var song:=Label.new()
+	song.text="WAREHOUSE    /    Raid mix    ·    00:43" if AudioManager.options.file=="res://assets/audio/raid.ogg" else AudioManager.options.file.get_file()
+	song.clip_text=true
+	page_root.add_child(song)
+	var choices:=HBoxContainer.new()
+	page_root.add_child(choices)
+	var pick:=Button.new()
+	pick.text="CHOOSE LOCAL TRACK"
+	pick.custom_minimum_size=Vector2(220,38)
+	choices.add_child(pick)
+	var listen:=Button.new()
+	listen.text="PREVIEW"
+	listen.toggle_mode=true
+	listen.disabled=not AudioManager.score.stream
+	listen.custom_minimum_size.x=140
+	choices.add_child(listen)
+	listen.toggled.connect(func(on):
+		AudioManager.monitor=on
+		listen.text="STOP" if on else "PREVIEW")
+	var reset:=Button.new()
+	reset.text="RESTORE RAID MIX"
+	reset.custom_minimum_size.x=168
+	reset.pressed.connect(func():
+		if AudioManager.load_music("res://assets/audio/raid.ogg"):
+			AudioManager.persist()
+			_settings())
+	choices.add_child(reset)
+	var dialog:=FileDialog.new()
+	dialog.access=FileDialog.ACCESS_FILESYSTEM
+	dialog.file_mode=FileDialog.FILE_MODE_OPEN_FILE
+	dialog.filters=PackedStringArray(["*.mp3,*.wav,*.ogg ; Music"])
+	dialog.title="Choose your raid music"
+	page_root.add_child(dialog)
+	pick.pressed.connect(func():dialog.popup_centered_ratio(.72))
+	dialog.file_selected.connect(func(path):
+		if AudioManager.load_music(path):
+			AudioManager.persist()
+			song.text=path.get_file()
+			listen.disabled=false
+			listen.button_pressed=true
+			message_label.text="Selected on this device. Keep the file in its current location."
+		else:
+			message_label.text="Cannot load this recording. Choose a valid MP3, WAV or Ogg Vorbis file.")
+	page_root.add_child(_body_label("Raid music loops and dips automatically for footsteps, warnings and gunfire. Press M in a raid to mute it."))
+	for setting in ["music","shake"]:
+		var row:=HBoxContainer.new()
+		page_root.add_child(row)
+		var title:=_section_label("RAID MUSIC" if setting=="music" else "CAMERA SHAKE")
+		title.custom_minimum_size.x=198
+		row.add_child(title)
+		var slider:=HSlider.new()
+		slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		slider.custom_minimum_size.y=34
+		slider.value=roundf(AudioManager.options[setting]*100)
+		row.add_child(slider)
+		var pct:=Label.new()
+		pct.custom_minimum_size.x=60
+		pct.text="%d%%"%int(slider.value)
+		row.add_child(pct)
+		slider.value_changed.connect(func(value):
+			AudioManager.options[setting]=value*.01
+			pct.text="%d%%"%int(value)
+			AudioManager.persist())
+	var numbers:=CheckButton.new()
+	numbers.text="Show damage, hit location and critical hits"
+	numbers.button_pressed=AudioManager.options.numbers
+	numbers.toggled.connect(func(on):AudioManager.options.numbers=on;AudioManager.persist())
+	page_root.add_child(numbers)
+	page_root.add_child(HSeparator.new())
+	page_root.add_child(_section_label("IDENTIFY A THREAT    /    PLAY A WARNING"))
+	var alerts:=HBoxContainer.new()
+	page_root.add_child(alerts)
+	for role in ["Scav","PMC","Raider","Guard","Boss"]:
+		var sample:=Button.new()
+		sample.text=role.to_upper()
+		sample.custom_minimum_size=Vector2(112,38)
+		sample.pressed.connect(func():
+			AudioManager.duck(.8)
+			var voice:=AudioStreamPlayer.new()
+			add_child(voice)
+			voice.stream=AudioManager.alert_clips[role]
+			voice.volume_db=-6
+			voice.finished.connect(voice.queue_free)
+			voice.play())
+		alerts.add_child(sample)
+	page_root.add_child(_body_label("Red means wounded. A black limb with a cross has zero health. Open Health with H and drag medicine onto the body."))
+
 func _session():
 	_clear_page()
 	page_root.add_child(_section_label("LOCAL WORLD    /    "+SaveManager.folder.trim_suffix("/").get_file()))
@@ -369,10 +469,11 @@ func _guide():
 	for line in [
 		"01    PREPARE    •    Select a weapon to pack it and its ammunition. Quick Outfit also packs protection and medical supplies. Get contracts from Traders.",
 		"02    MOVE    •    You enter in the southwest. North is up. WASD moves, Shift sprints, Ctrl or C crouches, Q / E leans. Hold right mouse to aim.",
-		"03    ENGAGE    •    Left mouse fires. B changes fire mode. R reloads, Shift + R discards the old load, Alt + R checks it. T toggles the light. L toggles the laser. G throws a grenade.",
-		"04    SEARCH    •    Scroll for nearby actions and press F to confirm. Space breaches timber. V strikes. Tab opens gear and health without pausing. Ctrl + click transfers.",
-		"05    TREAT    •    Drag supplies to a limb or use 4–9. Bandages stop light bleeding, tourniquets stop heavy bleeding and splints treat fractures. A trauma kit restores health.",
-		"06    LEAVE    •    Stand still at the selected green exit for four seconds. The pouch, armband and scabbard stay with you on death. Check Hideout for insurance returns."]:
+		"03    ENGAGE    •    Left mouse fires. B switches auto / semi. Empty weapons reload automatically. R reloads early, Shift + R drops the old load, Alt + R checks it. G throws a grenade.",
+		"04    CLOSE QUARTERS    •    V or middle mouse instantly drops a nearby enemy, even mid-reload. Arcs show the direction of footsteps, alerts and shots. Chain kills within six seconds for bonus XP.",
+		"05    SEARCH    •    Scroll for actions and press F. Space breaches timber. T toggles the light, L the laser. Tab opens gear. Ctrl + click transfers. H opens health. M toggles music.",
+		"06    TREAT    •    Drag supplies to a limb or use 4–9. Bandages stop light bleeding, tourniquets stop heavy bleeding and splints treat fractures. A trauma kit restores health.",
+		"07    LEAVE    •    Stand still at the selected green exit for four seconds. The pouch, armband and scabbard stay with you on death. Check Hideout for insurance returns."]:
 		page_root.add_child(_body_label(line))
 
 func _show_report():
@@ -383,7 +484,10 @@ func _debrief():
 	_clear_page()
 	var r:=GameManager.raid_report
 	page_root.add_child(_section_label(r.result+"    /    %d m %02d s    /    +%d XP    ·    %d total"%[int(r.get("seconds",0))/60,int(r.get("seconds",0))%60,int(r.get("xp",0)),GameManager.xp]))
-	page_root.add_child(_body_label("%d shots    /    %d kills    /    %d items secured"%[r.shots,r.kills,r.secured]))
+	var summary:="%d shots    /    %d kills    /    %d items secured"%[r.shots,r.kills,r.secured]
+	if r.get("chain",0)>1:
+		summary+="    /    %d× best chain    ·    +%d bonus XP"%[r.chain,r.chain_xp]
+	page_root.add_child(_body_label(summary))
 	var columns:=HBoxContainer.new()
 	columns.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	columns.add_theme_constant_override("separation",36)
@@ -409,6 +513,9 @@ func _debrief():
 	list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	list.add_theme_constant_override("separation",11)
 	scroll.add_child(list)
+	if r.get("cause","")!="":
+		list.add_child(_section_label("FATAL HIT"))
+		list.add_child(_body_label(r.cause))
 	var contacts:=[]
 	for faction in r.get("hits",{}):
 		contacts.append("%s × %d"%[faction,r.hits[faction]])
@@ -749,14 +856,18 @@ func _reset_dialogue() -> void:
 	_show_traders()
 
 func _accept_quest(quest_id: String) -> void:
+	if GameManager.is_quest_accepted(quest_id) or GameManager.get_quest(quest_id).is_empty():
+		return
 	NetworkManager.mirror("accept",quest_id)
 	GameManager.accept_quest(quest_id)
+	AudioManager.confirm("accept")
 	message_label.text = "Contract accepted. Its marked objective can now spawn in the raid."
 	_show_traders()
 
 func _turn_in_quest(quest_id: String) -> void:
 	NetworkManager.mirror("turn",quest_id)
 	if GameManager.turn_in_quest(quest_id):
+		AudioManager.confirm("paid")
 		message_label.text = "Contract complete. Payment and trader reputation received."
 	else:
 		message_label.text = "The secured quest item is not in your stash."

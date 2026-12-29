@@ -4,7 +4,10 @@ const DECK=3.2
 const GLASS=[Vector3(10.2,0,-4.05),Vector3(16.6,0,-7.45),Vector3(24.4,0,1.9)]
 var overhead:=Node3D.new()
 var fades:Array[StandardMaterial3D]=[]
-var alpha:=1.0
+var treads:Array[StandardMaterial3D]=[]
+var edge_paint:Array[StandardMaterial3D]=[]
+var alpha:=.055
+var stairs_alpha:=.32
 var scene:Node3D
 
 func build(root:Node3D):
@@ -66,7 +69,16 @@ func build(root:Node3D):
 		var finish:StandardMaterial3D=node.material_override.duplicate()
 		finish.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
 		node.material_override=finish
-		fades.append(finish)
+		var step:bool=absf(node.global_position.z)>3.06 if node.global_position.z>0 else node.global_position.z< -1.36
+		if node.has_meta("edge_paint"):
+			finish.albedo_color.a=.35
+			edge_paint.append(finish)
+			continue
+		finish.albedo_color.a=stairs_alpha if step else alpha
+		if step:
+			treads.append(finish)
+		else:
+			fades.append(finish)
 
 func platform(p:Vector3,size:Vector2):
 	var deck:=Art.solid(overhead,p-Vector3.UP*.1,Vector3(size.x,.2,size.y),8)
@@ -75,7 +87,7 @@ func platform(p:Vector3,size:Vector2):
 	for k in int(size.x*5):
 		Art.part(deck,Vector3(k*.2-size.x*.5+.1,.102,0),Vector3(.17,.016,size.y-.04),"666960" if k%4 else "575953",true)
 	for edge in [-1,1]:
-		Art.part(deck,Vector3(0,.106,edge*(size.y*.5-.07)),Vector3(size.x,.018,.11),"bc9345")
+		Art.part(deck,Vector3(0,.106,edge*(size.y*.5-.07)),Vector3(size.x,.018,.11),"bc9345").set_meta("edge_paint",true)
 
 func rail(p:Vector3,size:Vector3):
 	var body:=Art.solid(overhead,p,size,8)
@@ -94,10 +106,10 @@ func stairs(x:float,z:float,dir:float):
 	ramp.set_meta("surface","steel")
 	for k in 20:
 		var step:=Vector3(x,DECK*(1.0-(k+.5)/20.0),z+(.15+k*.3)*dir)
-		Art.part(self,step-Vector3.UP*.075,Vector3(1.97,.145,.303),"535b58",true)
-		Art.part(self,step+Vector3(0,.006,.13*dir),Vector3(1.89,.02,.046),"c59b56")
+		Art.part(overhead,step-Vector3.UP*.075,Vector3(1.97,.145,.303),"535b58",true)
+		Art.part(overhead,step+Vector3(0,.006,.13*dir),Vector3(1.89,.02,.046),"c59b56")
 	for side in [-1,1]:
-		var r:=Art.solid(self,p+Vector3(.97*side,.44,0),Vector3(.08,1.05,6.8),8)
+		var r:=Art.solid(overhead,p+Vector3(.97*side,.44,0),Vector3(.08,1.05,6.8),8)
 		r.rotation.x=slope
 		for h in [0,.44]:
 			Art.part(r,Vector3(0,h,0),Vector3(.062,.065,6.8),"a97939",true)
@@ -105,12 +117,20 @@ func stairs(x:float,z:float,dir:float):
 			Art.part(r,Vector3(0,0,i),Vector3(.07,.96,.07),"4f5653",true)
 
 func cutaway(p:Vector3,dt:float)->bool:
-	var under:=p.y<2.1 and absf(p.x)<6.8 and (absf(p.z)<2.05 or (p.x<0 and p.z>0 and p.z<3.65))
-	var next:=move_toward(alpha,.045 if under else 1.0,dt*6.2)
+	# Keep ground-level lines of sight clear, including the approach to a bridge.
+	var under:=p.y<2.1
+	var next:=move_toward(alpha,lerpf(.055,1,smoothstep(1.7,2.95,p.y)),dt*6.2)
+	var target:=lerpf(.32,1,smoothstep(.04,.7,p.y))
+	if stairs_alpha!=target:
+		stairs_alpha=target
+		for mat in treads:
+			mat.albedo_color.a=stairs_alpha
 	if next!=alpha:
 		alpha=next
 		for mat in fades:
 			mat.albedo_color.a=alpha
+		for mat in edge_paint:
+			mat.albedo_color.a=maxf(.35,alpha)
 	return under
 
 func signage(label:String,p:Vector3):

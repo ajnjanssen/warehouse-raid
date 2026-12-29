@@ -168,7 +168,7 @@ static func warehouse(root: Node3D):
 			wall(root,[x,z,.42,8])
 	for x in [-18,-10,10,18]:
 		wall(root,[x,0,6,.45])
-	for pos in [Vector3(-11,.71,6),Vector3(12,.71,-9),Vector3(4,.71,4),Vector3(-3,.71,-4)]:
+	for pos in [Vector3(-11.98,.71,9.1),Vector3(-11,.71,6),Vector3(12,.71,-9),Vector3(4,.71,4),Vector3(-3,.71,-4)]:
 		var freight:=solid(root,pos,Vector3(1.7,1.42,1.4),4)
 		for k in 7:
 			part(freight,Vector3(0,k*.2-.6,0),Vector3(1.7,.19,1.4),"816440")
