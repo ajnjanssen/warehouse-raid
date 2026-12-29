@@ -41,13 +41,13 @@ void fragment(){
 	float d=length(ray);
 	float cone=smoothstep(.928,.98,dot(facing,ray/max(.001,d)))*smoothstep(.15,.65,d)*(1.-smoothstep(4.,13.,d));
 	color=mix(vec3(luma(color)),color,.79)*vec3(1.015,1.,.976);
-	color=pow(max(color,vec3(.0)),vec3(1.09))*(1.16-.46*edge);
+	color=pow(max(color,vec3(.0)),vec3(1.065))*(1.11-.49*edge);
 	if(torch){color+=vec3(.17,.145,.105)*cone;}
 	color*=1.-.37*ink;
 	color+=grain*.017;
 	color=mix(color,vec3(luma(color)*.65),stress*(.16+edge*.72));
 	color=mix(color,vec3(.34,.025,.01),pain*edge*.78);
-	float recall=texture(memory_map,(dest+vec2(22.,17.))/vec2(58.,44.)).r;
+	float recall=texture(memory_map,(dest+vec2(22.,56.))/vec2(98.,83.)).r;
 	vec3 fog=mix(vec3(.048,.052,.054)+color*.065,vec3(.065,.071,.074)+vec3(luma(color))*.32,recall);
 	COLOR=vec4(mix(color*(1.-trauma*edge*.68),fog,darkness),1.);
 }

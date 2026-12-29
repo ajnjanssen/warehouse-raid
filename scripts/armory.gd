@@ -2,7 +2,7 @@ extends RefCounted
 
 # Equipment indices stay stable in saves and on the wire.
 const WEAPONS = [24,25,30]
-const AMMO_NAMES = {"ammo_556":"5.56×45", "ammo_9":"9×19", "ammo_12":"12 gauge"}
+const AMMO_NAMES = {"ammo_762":"7.62×39", "ammo_556":"5.56×45", "ammo_9":"9×19", "ammo_12":"12 gauge"}
 static var specs: Dictionary = preload("res://data/ammo.tres").records
 
 const POCKETS=[36,37,38,39]
@@ -104,17 +104,61 @@ static func description(item:Dictionary) -> String:
 		desc+="   ·   Insured"
 	return desc+"   ·   %.2f kg"%(item.weight*item.quantity)
 
+const SLOTS={
+	"Muzzle":["suppressor","brake"],"Barrel":["barrel","short_barrel"],"Optic":["reflex","scope"],"Stock":["stock","pad"],
+	"Device":["device"],"Forend":["handguard"],"Grip":["grip","angle"],"Magazine":["speedwell"]
+}
+const EFFECTS={
+	"suppressor":"Quiet report    /    −10 ergo","brake":"−18% recoil    /    Loud report",
+	"barrel":"−12% recoil    /    Tighter groups","short_barrel":"+14 ergo    /    Wider spread",
+	"reflex":"−25% aimed spread","scope":"Longer view    /    −38% aimed spread",
+	"stock":"+12 ergo","pad":"−15% recoil","device":"T flashlight    /    L laser",
+	"handguard":"+7 ergo    /    −7% recoil","grip":"+9 ergo    /    −17% recoil",
+	"angle":"+14 ergo    /    −6% recoil","speedwell":"−22% reload time"
+}
+static func socket(part:String)->String:
+	for key in SLOTS:
+		if part in SLOTS[key]:
+			return key
+	return ""
+
+static func supports(id:String,part:String)->bool:
+	if socket(part)=="":
+		return false
+	if id=="Sidearm":
+		return part in ["suppressor","brake","device","reflex","speedwell"]
+	if id=="Breacher":
+		return part not in ["suppressor","scope","speedwell"]
+	return specs.has(id)
+
+static func fitted(mods:Array,key:String)->String:
+	for part in mods:
+		if socket(part)==key:
+			return part
+	return ""
+
+static func with_part(bits:Array,part:String)->Array:
+	var out:=bits.duplicate()
+	var current:=fitted(bits,socket(part))
+	out.erase(current)
+	if current!=part:
+		out.append(part)
+	return out
+
 static func reload_seconds(w:Dictionary,emergency:=false)->float:
-	var seconds:float={"Rifleman":1.02,"Scout":.85,"Sidearm":.69,"Breacher":1.18}.get(w.get("id",""),1.0)
-	return seconds*float(stats(w).handling)*(.59 if emergency else 1.0)
+	var seconds:float={"Rifleman":1.02,"Scout":.85,"Sidearm":.69,"Breacher":1.18,"K47":1.07}.get(w.get("id",""),1.0)
+	return seconds*float(stats(w).handling)*(.59 if emergency else 1.0)*(.78 if "speedwell" in w.get("mods",[]) else 1.)
 
 static func stats(w:Dictionary)->Dictionary:
 	var bits:Array=w.get("mods",["device"] if specs.has(w.get("id","")) else [])
 	var quiet:bool="suppressor" in bits
 	var heavy:bool="barrel" in bits
-	var ergo:=50+12*int("stock" in bits)+9*int("grip" in bits)+7*int("handguard" in bits)-10*int(quiet)-6*int(heavy)
-	return {"ergo":ergo,"recoil":1.0-.17*int("grip" in bits)-.12*int(heavy)-.07*int("handguard" in bits),
-		"handling":1.0+(50-ergo)*.006,"quiet":quiet,"length":.19*int(quiet)+.12*int(heavy),"device":"device" in bits}
+	var short:bool="short_barrel" in bits
+	var ergo:=50+12*int("stock" in bits)+9*int("grip" in bits)+7*int("handguard" in bits)-10*int(quiet)-6*int(heavy)+14*int(short)+14*int("angle" in bits)-6*int("scope" in bits)
+	var recoil:=1.0-.17*int("grip" in bits)-.12*int(heavy)-.07*int("handguard" in bits)-.18*int("brake" in bits)-.15*int("pad" in bits)-.06*int("angle" in bits)
+	var accuracy:=(1.0-.23*int(heavy)+.27*int(short))*(.62 if "scope" in bits else (.75 if "reflex" in bits else 1.))
+	return {"ergo":ergo,"recoil":recoil,"accuracy":accuracy,"zoom":1.1 if "scope" in bits else 0.,
+		"handling":1.0+(50-ergo)*.006,"quiet":quiet,"length":.19*int(quiet)+.12*int(heavy)-.14*int(short),"device":"device" in bits}
 
 static func pack_magazine(gear:Array,stash:Array,i:int)->bool:
 	var array:=gear if i<100 else stash

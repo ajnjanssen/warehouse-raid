@@ -13,7 +13,7 @@ entries = [
 		"greeting": "Keep your paperwork dry and your rifle cleaner than the floor.",
 		"district": "The west loading lanes are watched. The old records room is less obvious.",
 		"supplies": "I move ammunition, parts and whatever the freight crews leave behind.",
-		"stock": ["Rifleman","Scout","Breacher","Sidearm","ammo_556","ammo_9","ammo_12","grenade","plate","helmet","rig","pack","earset","mask","armband","glasses","knife","loose_556","loose_9","loose_12","empty_556","empty_9","empty_12","weapon_part","wire_spool","radio"],
+		"stock": ["K47","ammo_762","loose_762","empty_762","Rifleman","Scout","Breacher","Sidearm","ammo_556","ammo_9","ammo_12","grenade","plate","helmet","rig","pack","earset","mask","armband","glasses","knife","loose_556","loose_9","loose_12","empty_556","empty_9","empty_12","weapon_part","wire_spool","radio"],
 	},
 	{
 		"id": "medic",
@@ -33,6 +33,6 @@ entries = [
 		"greeting": "I trade in quiet exits, clean radios and useful information.",
 		"district": "The canal gate sticks unless you approach from the service corridor.",
 		"supplies": "Bring back intact radios and wire. I pay better for things that still work.",
-		"stock": ["west_key","east_key","keyring","suppressor","grip","stock","device","barrel","handguard","radio", "wire_spool", "weapon_part", "ammo_556"],
+		"stock": ["brake","reflex","scope","short_barrel","speedwell","angle","pad","west_key","east_key","keyring","suppressor","grip","stock","device","barrel","handguard","radio", "wire_spool", "weapon_part", "ammo_556"],
 	},
 ]

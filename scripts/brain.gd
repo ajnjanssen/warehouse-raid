@@ -57,6 +57,8 @@ static func update(world,a,dt:float):
 	for p in world.actors.values():
 		if not p.active or not hostile(a,p) or (p.peer>0 and world.insertion_safe(p)):
 			continue
+		if p.peer<0 and (a.role=="Boss" or p.role=="Boss" or a.position.distance_squared_to(p.position)>100):
+			continue
 		var delta:Vector3=p.eye()-a.eye()
 		var d:=delta.length()
 		if p.peer>0 and d>9.2 and p.post.distance_to(p.position)<5.5 and p.shot_index==0:
@@ -175,7 +177,7 @@ static func update(world,a,dt:float):
 			else:
 				if a.state=="RETREAT":
 					walk(world,a,a.destination,2.65,dt)
-				elif a.position.distance_to(a.memory)>2.7 and a.position.distance_to(a.post)<6.2:
+				elif a.position.distance_to(a.memory)>2.7 and (a.position.distance_to(a.post)<6.2 or a.memory==a.post):
 					walk(world,a,a.memory,1.34,dt)
 				else:
 					face(a,a.memory,dt)
@@ -226,7 +228,7 @@ static func walk(world,a,goal:Vector3,speed:float,dt:float,turn:=true):
 	if a.next_path<=0:
 		a.next_path=.36
 		var start:=Vector2i(roundi(a.position.x*2),roundi(a.position.z*2))
-		var end:=Vector2i(clampi(roundi(goal.x*2),-40,65),clampi(roundi(goal.z*2),-30,50))
+		var end:=Vector2i(clampi(roundi(goal.x*2),-40,148),clampi(roundi(goal.z*2),-108,50))
 		if world.grid.is_in_boundsv(start):
 			a.route=world.grid.get_point_path(start,end,true)
 	while not a.route.is_empty():

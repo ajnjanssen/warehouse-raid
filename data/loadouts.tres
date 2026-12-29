@@ -6,6 +6,7 @@
 script = ExtResource("1")
 records = {
 	"Sidearm":{"health":100.0,"mag":15,"reserve":48,"armor_rating":0.0,"speed":1.0,"damage":28.0,"fire_interval":0.18,"pellets":1,"spread":0.016,"range":600,"sound":"rifle","weapon":"9mm pistol","armor":"Soft armor","rig":"Chest rig","medical":"Field bandage"},
+	"K47":{"health":100.0,"mag":30,"reserve":60,"armor_rating":0.08,"speed":1.0,"damage":44.0,"fire_interval":0.122,"pellets":1,"spread":0.012,"range":920.0,"sound":"rifle","weapon":"K-47","armor":"Plate carrier","rig":"Chest rig","medical":"Field bandage"},
 	"Rifleman": {
 		"health": 100.0,
 		"mag": 30,

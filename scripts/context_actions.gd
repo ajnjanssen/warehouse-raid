@@ -12,6 +12,12 @@ static func has_key(a,key:String)->bool:
 
 static func options(world,a)->Array:
 	var rows:=[]
+	if a.peer>0 and a.hold_id<0:
+		var tasks:Dictionary=world.Shift.available(a)
+		for index in tasks:
+			var node:Array=world.Shift.NODES[index]
+			if world.clear(a.eye(),node[0]+Vector3.UP*1.1):
+				rows.append(["Task   /   "+("Check survivor list" if tasks[index][1].begins_with("peace") else node[1]),"task",index])
 	for b in world.actors.values():
 		if b.peer<0 and b.active and b.stunned>0 and b.position.distance_to(a.position)<1.76 and world.clear(a.eye(),b.eye()):
 			rows.append(["Finish  ·  "+b.role,"finish",b.peer])
@@ -64,6 +70,7 @@ static func execute(world,a,op:String,id:int):
 	if not valid:
 		return
 	match op:
+		"task":world.Shift.interact(world,a,id)
 		"finish":
 			world.start(a,"finish",.54,id)
 		"power":

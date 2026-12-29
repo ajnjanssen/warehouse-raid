@@ -112,7 +112,7 @@ func reticle(a,actors:Dictionary,rounds:int):
 			continue
 		var point:=camera.unproject_position(enemy.position)
 		var hp:=float(enemy.vitality)/float(Actor.HEALTH[enemy.role])
-		contacts.append([point,hp])
+		contacts.append([point,hp,enemy.role=="Boss"])
 	queue_redraw()
 
 func draw_sights():
@@ -120,7 +120,11 @@ func draw_sights():
 	for contact in contacts:
 		var at:Vector2=contact[0]+Vector2(0,-39)
 		var hp:float=contact[1]
-		if hp<1:
+		if contact[2]:
+			draw_set_transform(at,0,Vector2.ONE)
+			stamp("FOREMAN",-10,13,Color("ffbf77"),1)
+			draw_set_transform(Vector2.ZERO,0,Vector2.ONE)
+		if hp<1 or contact[2]:
 			draw_rect(Rect2(at-Vector2(20,3),Vector2(40,6)),Color("14100ee0"))
 			draw_rect(Rect2(at-Vector2(18,1.5),Vector2(36*hp,3)),Color("ff825f"))
 		else:

@@ -168,7 +168,7 @@ func listen(a:Node3D,dt:float):
 		emit_at(a.position,Sounds._tone(2850,2.4,.15,1.9),-19,1,false,5,"Master")
 	ringing=shock
 	var pos:=a.global_position
-	var outside:=smoothstep(14.4,17.8,pos.z)
+	var outside:=smoothstep(14.4,17.8,pos.z)*(1.0-smoothstep(20.0,24.0,pos.x))
 	var basement:float=(1.0-smoothstep(-8.6,-6.8,pos.x))*(1.0-smoothstep(-3.2,.3,pos.z))
 	var weights:=[1.0-basement-outside,basement,outside]
 	for i in beds.size():

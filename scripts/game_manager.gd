@@ -10,14 +10,26 @@ var returns:Array=[]
 
 var LOADOUTS = preload("res://data/loadouts.tres").records
 
-var QUESTS = preload("res://data/quests.tres").entries
+const Shift=preload("res://scripts/shift.gd")
+var logbook:Dictionary={}
+var presets:Dictionary={}
+var QUESTS = Shift.catalog()+preload("res://data/quests.tres").entries
 
 var TRADERS = preload("res://data/traders.tres").entries
 
 const STATIONS := {
-	"workbench": {"name": "Workbench", "description": "Repack ammunition and maintain field equipment.", "upgrade_cost": 3200},
-	"med_station": {"name": "Medical Station", "description": "Prepare basic trauma supplies.", "upgrade_cost": 2800},
-	"intel_desk": {"name": "Intelligence Desk", "description": "Survey contract sectors on the map. Level 2 marks possible stashes.", "upgrade_cost": 4200},
+	"generator":{"name":"Generator","description":"Powers higher tiers. Each level cuts production time by 12%.","upgrade_cost":1500},
+	"workbench":{"name":"Workbench","description":"Load 5.56, 7.62 and fabricate suppressors. Higher levels cut costs.","upgrade_cost":2100},
+	"med_station":{"name":"Infirmary","description":"Treat supplies in batches. Higher levels unlock tourniquets and splints.","upgrade_cost":1700},
+	"intel_desk":{"name":"Intelligence","description":"I marks search areas. II narrows caches. III shows battery lockers on the map.","upgrade_cost":2600},
+	"salvage":{"name":"Salvage","description":"Strip electronics for parts. Insurance fees drop 3 percentage points per tier.","upgrade_cost":1900},
+	"solar":{"name":"Solar array","description":"Permanent solar power reduces recipe cost by 40% and production time by 25%.","upgrade_cost":7600}
+}
+# [minimum level, component, roubles]
+const RECIPES={
+	"workbench":{"ammo_556":[1,"weapon_part",400],"ammo_762":[2,"weapon_part",440],"suppressor":[3,"weapon_part",710]},
+	"med_station":{"medkit":[1,"bandage",650],"tourniquet":[2,"bandage",280],"splint":[3,"wire_spool",125]},
+	"salvage":{"wire_spool":[1,"radio",80],"weapon_part":[2,"wire_spool",160],"reflex":[3,"radio",320]}
 }
 
 var selected_loadout := "Rifleman"
@@ -58,8 +70,11 @@ func get_quest(quest_id: String) -> Dictionary:
 			return quest
 	return {}
 
+func unlocked(q:Dictionary)->bool:
+	return not q.is_empty() and (q.get("requires","")=="" or q.requires in completed_quests)
+
 func accept_quest(quest_id: String) -> void:
-	if get_quest(quest_id).is_empty():
+	if not unlocked(get_quest(quest_id)):
 		return
 	if not accepted_quests.has(quest_id) and not completed_quests.has(quest_id):
 		accepted_quests.append(quest_id)
@@ -93,13 +108,13 @@ func has_collected(quest_id: String) -> bool:
 	return has_quest_item(quest_id)
 
 func has_quest_item(quest_id: String) -> bool:
-	var quest: Dictionary = get_quest(quest_id)
-	if quest.is_empty():
+	var q:=get_quest(quest_id)
+	if q.is_empty():
 		return false
-	for item in raid_inventory.slots+stash.slots:
-		if item.get("id","")==quest.item_id and item.get("fir",false):
-			return true
-	return false
+	var req:=Shift.requirement(q)
+	if not req.is_empty():
+		return Shift.item_count(stash.slots,req[0])>=req[1]
+	return int(logbook.get(quest_id,0))>=Shift.limit(q)
 
 func reset_raid() -> void:
 	collected_items.clear()
@@ -227,27 +242,27 @@ func use_ammunition(index: int, player: Node) -> bool:
 	return true
 
 func turn_in_quest(quest_id: String) -> bool:
-	if not active_quests().has(quest_id):
+	if not active_quests().has(quest_id) or not has_quest_item(quest_id):
 		return false
-	var quest: Dictionary = get_quest(quest_id)
-	var item_index := -1
-	for slot in stash.slots.size():
-		if stash.get_item(slot).get("id", "") == quest.item_id and stash.get_item(slot).get("fir",false):
-			item_index = slot
-			break
-	if item_index < 0:
-		for slot in raid_inventory.slots.size():
-			if raid_inventory.get_item(slot).get("id", "") == quest.item_id and raid_inventory.get_item(slot).get("fir",false):
-				item_index = slot
-				raid_inventory.remove_item(slot)
-				break
-	else:
-		stash.remove_item(item_index)
-	if item_index < 0:
-		return false
+	var quest:=get_quest(quest_id)
+	var req:=Shift.requirement(quest)
+	if not req.is_empty():
+		var left:int=req[1]
+		for i in stash.slots.size():
+			var item:=stash.get_item(i)
+			if item.get("id","")==req[0] and item.get("fir",false):
+				var count:=mini(left,item.quantity)
+				item.quantity-=count
+				left-=count
+				if item.quantity==0:
+					stash.remove_item(i)
+				if left==0:
+					break
 	completed_quests.append(quest_id)
-	money += int(quest.reward)
-	reputation[quest.trader] = float(reputation.get(quest.trader, 0.0)) + 0.2
+	if Shift.EVIDENCE.has(quest_id):
+		store_item(LootDatabase.make_item(Shift.EVIDENCE[quest_id][0]))
+	money+=int(quest.reward)
+	reputation[quest.trader]=float(reputation.get(quest.trader,0.0))+.2
 	save_state()
 	return true
 
@@ -274,6 +289,8 @@ func buy_from_trader(trader_id: String, item_id: String) -> bool:
 	if slot < 0:
 		return false
 	money -= price
+	if item_id=="K47":
+		store_item(LootDatabase.make_item("ammo_762",2))
 	save_state()
 	return true
 
@@ -304,53 +321,99 @@ func sale_value(trader_id:String,item:Dictionary) -> int:
 		return int(base*ratio*Armory.count(item)/Armory.capacity(item.id))
 	return int(base*ratio)*int(item.quantity)
 
-func upgrade_station(station_id: String) -> bool:
-	if not STATIONS.has(station_id) or int(station_levels.get(station_id, 0)) >= 2:
+func station_plan(id:String)->Dictionary:
+	if not STATIONS.has(id):
+		return {}
+	var next:=int(station_levels.get(id,0))+1
+	if next>(1 if id=="solar" else 3):
+		return {}
+	var cost:=int(STATIONS[id].upgrade_cost)*next
+	var needs:Dictionary={}
+	var inputs:Dictionary={}
+	if id=="generator":
+		inputs=[{},{"wire_spool":2,"weapon_part":1},{"battery":2,"wire_spool":2}][next-1]
+	elif id=="solar":
+		needs={"generator":3,"intel_desk":2,"salvage":2}
+		inputs={"battery":3,"wire_spool":4,"radio":1}
+	else:
+		if next>=2:
+			needs.generator=next-1
+			inputs={"wire_spool":next-1,("radio" if id=="intel_desk" else "weapon_part"):next-1}
+		if next==3:
+			inputs.battery=1
+			needs.generator=3
+	var ready:=money>=cost
+	var list:PackedStringArray=[]
+	for other in needs:
+		list.append("%s %d/%d"%[STATIONS[other].name,station_levels.get(other,0),needs[other]])
+		if station_levels.get(other,0)<needs[other]:
+			ready=false
+	for bit in inputs:
+		var have:=0
+		for it in stash.slots:
+			if it.get("id","")==bit:
+				have+=int(it.quantity)
+		list.append("%s %d/%d"%[LootDatabase.ITEMS[bit].name,have,inputs[bit]])
+		if have<inputs[bit]:
+			ready=false
+	return {"cost":cost,"inputs":inputs,"ready":ready,"next":next,"list":"   ·   ".join(list)}
+
+func spend_component(id:String,amount:int):
+	# Prefer bought parts. Keep found-in-raid supplies for hand-ins when possible.
+	for fresh in [false,true]:
+		for i in stash.slots.size():
+			var it:=stash.get_item(i)
+			if it.get("id","")!=id or it.get("fir",false)!=fresh:
+				continue
+			var count:=mini(amount,it.quantity)
+			it.quantity-=count
+			amount-=count
+			if it.quantity==0:
+				stash.remove_item(i)
+			if amount<=0:
+				return
+
+func upgrade_station(station_id:String)->bool:
+	var plan:=station_plan(station_id)
+	if plan.is_empty() or not plan.ready:
 		return false
-	var cost := int(STATIONS[station_id].upgrade_cost) * (int(station_levels[station_id]) + 1)
-	if money < cost:
-		return false
-	money -= cost
-	station_levels[station_id] = int(station_levels[station_id]) + 1
+	for bit in plan.inputs:
+		spend_component(bit,plan.inputs[bit])
+	station_levels[station_id]=plan.next
+	money-=plan.cost
 	save_state()
+	if multiplayer.is_server() and NetworkManager.guest and not editing_guest:
+		NetworkManager.confirm_profile.rpc_id(NetworkManager.guest,NetworkManager.guest_profile,station_levels)
 	return true
 
-func craft_item(station_id: String, item_id: String) -> bool:
-	if station_id not in ["workbench","med_station"] or int(station_levels.get(station_id, 0)) < 1:
-		return false
-	var cost := 0
-	var ingredient := ""
-	match station_id:
-		"workbench":
-			if item_id != "ammo_556":
-				return false
-			cost = 400
-			ingredient = "weapon_part"
-		"med_station":
-			if item_id != "medkit":
-				return false
-			cost = 650
-			ingredient = "bandage"
-		_:
-			return false
-	if jobs.any(func(job): return job.station==station_id):
-		return false
-	cost=roundi(cost*(.65 if station_levels[station_id]>=2 else 1.0))
-	var ingredient_slot := _find_stash_item(ingredient)
+func recipe(id:String,item:String)->Dictionary:
+	if not RECIPES.get(id,{}).has(item):
+		return {}
+	var rule:Array=RECIPES[id][item]
+	var tier:=int(station_levels.get(id,0))
+	var solar:bool=station_levels.get("solar",0)>0
+	var cost:=roundi(rule[2]*[1.,1.,.75,.57][tier]*(.6 if solar else 1.))
+	var delay:=roundi([40.,40.,28.,21.][tier]*(1.-.12*station_levels.get("generator",0))*(.75 if solar else 1.))
+	var slot:=_find_stash_item(rule[1])
 	for i in stash.slots.size():
-		if stash.slots[i].get("id","")==ingredient and stash.slots[i].get("fir",false):
-			ingredient_slot=i
+		if stash.slots[i].get("id","")==rule[1] and stash.slots[i].get("fir",false):
+			slot=i
 			cost=roundi(cost*.75)
 			break
-	if money<cost or ingredient_slot<0:
+	return {"tier":rule[0],"cost":cost,"delay":delay,"input":rule[1],"slot":slot,
+		"ready":tier>=rule[0] and money>=cost and slot>=0 and not jobs.any(func(job):return job.station==id)}
+
+func craft_item(station_id:String,item_id:String)->bool:
+	var job:=recipe(station_id,item_id)
+	if job.is_empty() or not job.ready:
 		return false
-	if stash.slots[ingredient_slot].quantity>1:
-		stash.slots[ingredient_slot].quantity-=1
+	var slot:int=job.slot
+	if stash.slots[slot].quantity>1:
+		stash.slots[slot].quantity-=1
 	else:
-		stash.remove_item(ingredient_slot)
-	var duration:=18 if station_levels[station_id]>=2 else 40
-	jobs.append({"station":station_id,"id":item_id,"end":Time.get_unix_time_from_system()+duration})
-	money -= cost
+		stash.remove_item(slot)
+	jobs.append({"station":station_id,"id":item_id,"end":Time.get_unix_time_from_system()+job.delay})
+	money-=job.cost
 	save_state()
 	return true
 
@@ -365,10 +428,12 @@ func store_item(item: Dictionary):
 	preload("res://scripts/field_grid.gd").store(stash.slots,item)
 
 func profile() -> Dictionary:
-	return {"issue_version":2,"xp":xp,"jobs":jobs,"returns":returns,"report":raid_report,"money":money,"reputation":reputation,"active":accepted_quests,"done":completed_quests,
+	return {"logbook":logbook,"presets":presets,"issue_version":2,"xp":xp,"jobs":jobs,"returns":returns,"report":raid_report,"money":money,"reputation":reputation,"active":accepted_quests,"done":completed_quests,
 		"stash":stash.export_data(),"gear":prepared_inventory.export_data(),"kit":selected_loadout}.duplicate(true)
 
 func restore(data: Dictionary):
+	logbook=data.get("logbook",{}).duplicate(true)
+	presets=data.get("presets",{}).duplicate(true)
 	xp=int(data.get("xp",0))
 	jobs=data.get("jobs",[]).duplicate(true)
 	returns=data.get("returns",[]).duplicate(true)
@@ -383,6 +448,9 @@ func restore(data: Dictionary):
 	raid_report=data.get("report",{})
 	stash.import_data(data.get("stash",[]))
 	prepared_inventory.import_data(data.get("gear",[]))
+	for gun in stash.slots+prepared_inventory.slots:
+		if gun.get("type","")=="weapon" and not gun.has("mods"):
+			gun.mods=["device"]
 	_repair_layout()
 	var version:=int(data.get("issue_version",0))
 	first_issue=version<1 or (version==1 and _candidate("")<0)
@@ -550,6 +618,9 @@ func recover() -> String:
 func select_world(id: String):
 	SaveManager.select(id)
 	station_levels = SaveManager.world.stations
+	for key in STATIONS:
+		if not station_levels.has(key):
+			station_levels[key]=0
 	restore(SaveManager.read_player("host"))
 	save_state()
 
@@ -591,7 +662,7 @@ func collect_jobs()->int:
 	return count
 
 func premium(item:Dictionary)->int:
-	return ceili(float(item.price)*.18)
+	return ceili(float(item.price)*(.18-.03*int(station_levels.get("salvage",0))))
 
 func workshop(op:String,index:int,part:="")->bool:
 	var source:=prepared_inventory if index<100 else stash
@@ -603,18 +674,44 @@ func workshop(op:String,index:int,part:="")->bool:
 			return false
 		money-=premium(it)
 		it.policy=str(Time.get_ticks_usec())+"-"+str(randi())
-	elif op=="mod" and it.type=="weapon" and part in ["stock","grip","suppressor","device","barrel","handguard"]:
+	elif it.type=="weapon" and op in ["mod","save_build","apply_build"]:
 		var mods:Array=it.get("mods",["device"])
-		if part in mods:
-			mods.erase(part)
-			store_item(LootDatabase.make_item(part))
+		var key:String=it.id+"_"+part
+		if op=="save_build" and part in ["A","B"]:
+			presets[key]=mods.duplicate()
+			save_state()
+			return true
+		var goal:Array
+		if op=="mod" and (Armory.supports(it.id,part) or part in mods):
+			goal=Armory.with_part(mods,part)
+		elif op=="apply_build" and part in ["A","B"] and presets.has(key):
+			goal=presets[key].duplicate()
 		else:
-			var slot:=_find_stash_item(part)
-			if slot<0:
+			return false
+		# Validate the complete bill before changing the stash.
+		var used:=[]
+		for bit in goal:
+			var mount:=Armory.socket(bit)
+			if mount in used or not Armory.supports(it.id,bit):
 				return false
-			stash.remove_item(slot)
-			mods.append(part)
-		it.mods=mods
+			used.append(mount)
+			if bit not in mods and _find_stash_item(bit)<0:
+				return false
+		for bit in goal:
+			if bit not in mods:
+				var slot:=_find_stash_item(bit)
+				if stash.slots[slot].quantity>1:
+					stash.slots[slot].quantity-=1
+				else:
+					stash.remove_item(slot)
+		for bit in mods:
+			if bit not in goal:
+				store_item(LootDatabase.make_item(bit))
+		it.mods=goal
+		it.weight=LootDatabase.ITEMS[it.id].weight
+		for bit in goal:
+			if bit!="device":
+				it.weight+=LootDatabase.ITEMS[bit].weight
 	else:
 		return false
 	save_state()

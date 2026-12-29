@@ -5,10 +5,29 @@ Open `project.godot` in Godot 4.8, wacht op de import en druk op **F5**. De menu
 ## Je eerste raid
 
 1. **Character** toont je actieve set. Een nieuw profiel begint met een geladen 5,56-karabijn (30 + 60), bescherming, medische spullen, een granaat en de gele sleutel. De stash bevat ook een pistool, twee andere kalibers en reservewapens. Kies een wapen of druk op **Quick Outfit** om passende voorraden in te pakken. Is er geen bruikbaar wapen meer, dan verschijnt **Request Recovery Kit**.
-2. Open **Map & contracts**. Kies **East exit / NE**. De goudkleurige stippellijn loopt onder de loopbrug en is zonder sleutel begaanbaar. Het noorden ligt bovenaan. Met **Practice / no AI** kun je deze route verkennen. Beide oefenmodi zijn solo en bewaren je uitrusting. Je houdt geen oefenbuit of XP.
-3. Neem voor een **Live raid** bijvoorbeeld *Cold Storage* aan via de kaart of **Traders → Medic Varga → Contracts**. Ga via het westelijke hek naar de noordwestelijke koelruimte. **Unlock** gebruikt de gele sleutel in je zak. Kies daarna **Open**. De blauwe sleutel uit de stash opent de oostelijke stalen deur. Fixer Rook verkoopt ook een sleutelbos voor beide deuren.
+2. Open **Map & contracts → Story** en accepteer **01 The thirteenth name**. Kies **East exit / Freight** of **West exit / Intake**. Het noorden ligt bovenaan. Gebruik **J** voor de kaart en je opdrachten, ook tijdens de raid. Oefenmodi zijn solo en bewaren je uitrusting. Je houdt geen oefenbuit, XP of voortgang.
+3. Neem voor een **Live raid** bijvoorbeeld *Cold Storage* aan via de kaart of **Traders → Medic Varga → Contracts**. Ga via de westelijke deur naar de koelruimte in de oorspronkelijke loods. **Unlock** gebruikt de gele sleutel in je zak. Kies daarna **Open**. De blauwe sleutel uit de stash opent de oostelijke stalen deur. Fixer Rook verkoopt ook een sleutelbos voor beide deuren.
 4. Klik op **Deploy to Warehouse**. Tijdens de vier seconden voorbereiding kun je nog annuleren. Blijf tijdens het doorzoeken dicht bij het voorwerp. Een zachte piep wijst op een nabij opdrachtvoorwerp. Kies bij een kist of lichaam **Search** en verplaats de buit.
 5. Blijf bij de gekozen groene uitgang vier seconden stilstaan. Bewegen breekt de extractie af. Je vindt de resultaten in **Last raid**. Lever een geëxtraheerd opdrachtvoorwerp bij de juiste handelaar in via **Turn in**. *Cold Storage* betaalt 5.200 roebel.
+
+## Kestrel Works
+
+Het terrein beslaat 96 bij 81 meter. Je begint in de oude laadhal in het zuidwesten. Via de openingen in het noorden kom je bij het pomphuis, de ketels en de centrale. Loop via de pershal naar het vrachtterrein, de zendmast en de veldkliniek. De kluis ligt in het noordoosten. De groene cirkel is je uitgang. De afstand op de HUD is hemelsbreed. De witte stip geeft in de briefing de startzone aan en tijdens de raid je huidige positie. Oranje cirkels markeren opdrachten. De kaart laat geen patrouilles zien.
+
+Een raid met AI begint met 12 PMC’s, 27 Scavs, 3 Raiders, de Foreman en zijn 2 bewakers. Verre patrouilles worden actief zodra een operator binnen 22 meter komt. Facties kunnen elkaar uitschakelen. De vorige regels voor reactietijd en gelijktijdige aanvallers blijven van kracht.
+
+## The Last Shift
+
+De zes hoofdstukken komen per stuk vrij na **Turn in**. Je vindt het verhaal en de ontvangen beloningen terug in **Map & contracts → Story**. Via **Side jobs** kies je losse klussen. **Active** bundelt wat er nog openstaat.
+
+1. Begin bij de prikklok, noordelijk van je startplek. Druk **F** bij het paneel en zoek vervolgens het logboek in het kantoor. De volgende opdracht verschijnt op de kaart.
+2. Open de inlaat bij **Intake**, herstart de drukleiding bij **Boilers** en bereik in dezelfde raid de uitgang.
+3. Activeer **Exchange**. Blijf 22 seconden binnen vier meter van de zender. Het alarm kan patrouilles aantrekken. Wie het gebied verlaat, moet de decoder opnieuw starten.
+4. Schakel drie PMC’s uit in de noordelijke of oostelijke uitbreiding. Dit mag verspreid over meerdere raids.
+5. Versla de Foreman, eventueel met je partner. Bedien daarna het paneel in de kluis.
+6. Verdedig **Relay** 30 seconden en ontsnap tijdens dezelfde raid.
+
+Bij **Dead starter** lever je drie geëxtraheerde autoaccu’s tegelijk in. Er staan zes gereedschapskisten met accu’s verspreid door de fabriek. Elke accu gebruikt twee vakken. Bij **Cold bore** tellen vijf kills met een K-47 met zowel een Ridge brake als een Reflex sight. Andere opdrachten vragen om een bevoorrading, het opsporen van gestolen machines, stille afstandstreffers, melee of een extractie zonder slachtoffers. De zes eerdere zoekopdrachten bestaan nog en zijn over afzonderlijke gebieden verdeeld.
 
 ## Bediening
 
@@ -21,6 +40,7 @@ Open `project.godot` in Godot 4.8, wacht op de import en druk op **F5**. De menu
 | Magazijn controleren | Alt + R |
 | Zaklamp en laser bij gemonteerde module | T en L |
 | Actie kiezen en bevestigen | Muiswiel en F |
+| Kaart en actieve opdrachten, door de lijst bladeren | J, muiswiel |
 | Houten deur intrappen, verdoofde vijand uitschakelen | Spatie, **Finish** met F |
 | Directe melee-aanval, ook als je herlaadt | V of middelste muisknop |
 | Wapens op borst, rug en in holster | 1, 2 en 3 |
@@ -38,7 +58,7 @@ Verband stopt een lichte bloeding, een tourniquet een zware bloeding. Een spalk 
 
 1. Rond je startplek heb je maximaal acht seconden om je te oriënteren. Vijanden nemen je eerder onder vuur als je schiet, iemand uitschakelt of vijf meter van je startplek loopt. Blijf achter de vrachtkisten, houd de rechtermuisknop ingedrukt en kijk met **Q** of **E** langs de rand. De camera schuift met je mee.
 2. Bij een vrije zichtlijn verschijnt een klein oranje merkteken boven een vijand. Een gewonde vijand heeft op die plek een levensbalk. Achter dekking verdwijnen beide. Korte bogen rond je operator geven in acht richtingen geluid aan. Twee bogen staan voor stappen of herladen, drie voor alarm of een granaatpen, vier voor geweervuur.
-3. De 5,56-karabijn en de 9mm-karabijn beginnen in de automatische stand. Mik op het lijf en schiet korte salvo’s. Een Scav heeft 72 HP. Twee directe treffers met de 5,56-karabijn zijn genoeg. Ook een treffer op een al uitgeschakeld ledemaat telt mee. Hout kan kogels afremmen. Bij de laatste zes patronen zie je het aantal bij het vizier.
+3. De K-47 en de karabijnen beginnen in de automatische stand. Mik op het lijf en schiet korte salvo’s. Een Scav heeft 72 HP. Twee directe treffers met de 5,56-karabijn zijn genoeg. Ook een treffer op een al uitgeschakeld ledemaat telt mee. Hout kan kogels afremmen. Bij de laatste zes patronen zie je het aantal bij het vizier.
 4. Met reservepatronen begint het herladen vanzelf als je magazijn leeg is. De ring in je vizier loopt vol. Met **1**, **2** of **3** kun je overschakelen naar een ander uitgerust wapen. Tijdens het herladen mag alleen de dichtstbijzijnde aanvaller gericht vuren. Zoek nog steeds dekking.
 5. Druk bij **TAKEDOWN** op **V** of de middelste muisknop. Binnen 1,45 meter werkt dit rondom je, tot 1,85 meter in de richting waarin je kijkt. Het werkt ook zonder mes en tegen een baas. Muren en gesloten deuren houden de aanval tegen. Een leeg wapen wordt na de slag opnieuw geladen als er munitie is.
 6. Een kill geeft een geluidssignaal en een melding. In een live raid krijg je 105 XP per kill. Voor opeenvolgende kills binnen zes seconden krijg je vanaf de tweede kill 25, 50 en vervolgens 75 extra XP per kill. Bij **Operator Down** zie je de oorzaak en je statistieken. Druk op **Enter** voor het raidrapport of in een oefenraid voor een nieuwe poging met dezelfde uitrusting. In co-op blijft de raid doorlopen voor je partner.
@@ -56,9 +76,19 @@ Verband stopt een lichte bloeding, een tourniquet een zware bloeding. Een spalk 
 ## Uitrusting en voortgang
 
 - **Stash & equipment** geeft via rechtsklik toegang tot **Inspect**, **Load**, **Unload** en **Mod**. Kies **Pack magazine** bij losse patronen of een passend leeg of deels gevuld magazijn. Onderdelen voor de werkbank komen uit de stash. Een demper maakt je schot stiller en vermindert de ergonomie. Een greep of andere kolf verandert de wapenbeheersing.
-- **Verzekeren** kost 18% van de basiswaarde. Kies vooraf **Insure**. Als het verzekerde voorwerp aan het einde nog in het veld ligt, kun je het na 90 seconden bij **Hideout → Collect delivery** ophalen. Een uitgedragen voorwerp komt niet dubbel terug.
+- **Armoury** laat je een wapen in je uitrusting of stash kiezen. Hale levert de K-47 met twee reservemagazijnen. Klik op een montagepunt, koop zo nodig het onderdeel bij Rook en druk daarna op **Fit**. Een vervangen onderdeel gaat terug naar de stash. De gegevens rechts tonen de huidige configuratie. De twee presets per model bewaren een onderdelenlijst. **Assemble** gebruikt onderdelen die op het wapen zitten of in je stash liggen. Ontbreekt iets, dan blijft je opstelling staan.
+- **Verzekeren** kost 18% van de basiswaarde. Elk niveau van Salvage verlaagt het tarief met drie procentpunt. Kies vooraf **Insure**. Als het verzekerde voorwerp aan het einde nog in het veld ligt, kun je het na 90 seconden bij **Hideout → Collect delivery** ophalen. Een uitgedragen voorwerp komt niet dubbel terug.
 - **Dood of opgeven** bewaart je vier Secure-vakken, gedragen armband en schede met mes. Nieuwe buit die zo terugkomt, krijgt geen Found in Raid-markering. Na succesvolle extractie gaan losse spullen naar de stash en blijven gedragen wapens en uitrusting in hun slot. Alleen geëxtraheerde opdrachtbuit telt voor inleveren. Bij geforceerd afsluiten kan alleen de bij vertrek opgeslagen beschermde set worden hersteld.
-- **Hideout** heeft drie aanklikbare stations. Na de eerste upgrade maak je bij de werkbank 5,56-munitie uit een grendel en bij de medische post een traumakit uit verband. Een opdracht duurt 40 seconden op niveau 1 en 18 seconden op niveau 2. FiR-ingrediënten geven 25% korting. De inlichtingentafel toont op niveau 2 mogelijke vindplaatsen op de kaart. Stationniveaus worden gedeeld, leveringen zijn persoonlijk.
+- **Hideout** bevat zes stations die je in totaal zestien keer kunt bouwen of uitbreiden. Niveaus worden gedeeld, leveringen zijn persoonlijk. Materiaal komt uit je stash. Een productieopdracht met een gevonden ingrediënt kost 25% minder. Haal de levering op zodra de teller afloopt.
+
+| Station | Voordeel |
+|---|---|
+| Generator I–III | Per niveau 12% kortere productietijd. Hogere niveaus leveren stroom voor uitbreidingen. |
+| Workbench I–III | 5,56-munitie, 7,62-munitie en dempers maken. |
+| Infirmary I–III | Traumakits, tourniquets en spalken maken. |
+| Intelligence I–III | Zoekzones, mogelijke vindplaatsen en blauwe markeringen voor accukisten op de kaart. |
+| Salvage I–III | Draad, grendelonderdelen en reflexvizieren produceren. Goedkopere verzekering. |
+| Solar array | Vereist Generator III, Intelligence II, Salvage II, drie accu’s, vier draadspoelen, een radio en 7.600 roebel. Recepten kosten 40% minder en duren 25% korter. |
 
 ## Samen spelen
 
@@ -70,7 +100,7 @@ De huidige sessie ondersteunt één host en één gast via ENet op UDP 27840. Ge
 
 - De actieve route blijft `scenes/start_screen.tscn` → `scenes/raid_3d.tscn`, met `operator.tscn`, `field_grid.tscn`, een vaste orthografische camera en de catalogi onder `data/`. De oudere 2D-scènes staan buiten deze route.
 - De host maakt de raid in `raid_plan.gd`, verwerkt acties en schade in `raid_3d.gd` en `context_actions.gd` en rekent af via `raid_outcome.gd`. `network_manager.gd` scheidt de ENet-verbinding van de spelregels via `attach(MultiplayerPeer)`. Gebruik dezelfde build voor beide spelers.
-- `factory.gd` bouwt de uitbreiding, trappen en loopbrug. `fog_memory.gd` en `shaders/sight.gdshader` bewaren verkende architectuur. `brain.gd` regelt facties en gedrag. `operator_rig.gd` animeert lichaam en wapen. `ui/raid_hud.gd` en `ui/safehouse.gd` verzorgen HUD en hideout.
+- `plant.gd` beschrijft de fabriek en patrouilles. `battlefield.gd` plaatst de schade en aankleding in groepen. `shift.gd` verwerkt de verhaallijn en veldopdrachten. `factory.gd` bouwt de pershal, trappen en loopbrug. `fog_memory.gd` en `shaders/sight.gdshader` bewaren verkende architectuur. `brain.gd` regelt facties en gedrag. `operator_rig.gd` animeert lichaam en wapen. `ui/raid_hud.gd` en `ui/safehouse.gd` verzorgen HUD en hideout.
 - Spelersprofiel versie 2 vergroot de uitrusting van 31 naar 40 posities. Oude posities 0–30 blijven herkenbaar. Een lang wapen uit het oude holster gaat naar de stash. Bestaande JSON-profielen krijgen eenmalig de nieuwe uitrusting en oudere lege startprofielen een veldset. De oude 2D-opslag `warehouse_raid.cfg` wordt niet geïmporteerd. De nieuwe indeling en netwerkberichten zijn niet bedoeld voor oudere builds.
 - De lobby gebruikt omgevingsgeluid. De muziek begint bij het betreden van de raid. De host berekent zichtbaarheid, schade en de uitkomst van een granaat. De gast deelt zijn camera-uitsnede. Belangrijke waarschuwingen en treffers worden apart van de bewegingsupdates verzonden.
 
@@ -85,4 +115,4 @@ De huidige sessie ondersteunt één host en één gast via ENet op UDP 27840. Ge
 
 ## Herhaalbare controles
 
-Open na de eerste import `tests/checks.tscn` en druk op **F6**. Of voer vanuit de projectmap `godot --headless --path . --max-fps 75 res://tests/checks.tscn` uit met je Godot 4.8-programma. De scène gebruikt tijdelijke profielen in het geheugen. Alle 48 controles moeten PASS melden. Ze omvatten profielmigratie, koop en verkoop, wapenonderdelen, munitie, annuleren, schieten, herladen, zoeken, beloning, verlies, zichtlijnen, de lichaamskaart, trefferfeedback, geluidssignalen, granaten, spawnveiligheid, gericht vuren vanuit een leunpositie, herladen, melee en de XP-bonus voor opeenvolgende kills. De test zet de speler bij een opdrachtvoorwerp en roept de afrekening rechtstreeks aan. Navigatie en co-op worden apart getest.
+Open na de eerste import `tests/checks.tscn` en druk op **F6**. Of voer vanuit de projectmap `godot --headless --path . --max-fps 75 res://tests/checks.tscn` uit met je Godot 4.8-programma. De scène gebruikt tijdelijke profielen in het geheugen. Alle 82 controles moeten PASS melden. Ze omvatten profielmigratie, koop en verkoop, wapenonderdelen, munitie, annuleren, schieten, herladen, zoeken, beloning, verlies, zichtlijnen, de lichaamskaart, trefferfeedback, geluidssignalen, granaten, spawnveiligheid, gericht vuren vanuit een leunpositie, herladen, melee en de XP-bonus voor opeenvolgende kills. De test zet de speler bij een opdrachtvoorwerp en roept de afrekening rechtstreeks aan. Ook bereikbaarheid van de fabriek, questvoortgang, opslag, productie en wapenpresets worden gecontroleerd. De co-optest gebeurt apart.

@@ -2,7 +2,7 @@ extends SubViewportContainer
 
 signal selected(id:String)
 const Art=preload("res://scripts/industrial.gd")
-const IDs=["workbench","med_station","intel_desk"]
+var IDs:=["workbench","med_station","intel_desk"]
 var view:=SubViewport.new()
 var room:=Node3D.new()
 var eye:=Camera3D.new()
@@ -12,7 +12,7 @@ var active:=0
 
 func _ready():
 	stretch=true
-	custom_minimum_size=Vector2(490,295)
+	custom_minimum_size=Vector2(480,224)
 	size_flags_vertical=Control.SIZE_EXPAND_FILL
 	mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND
 	view.own_world_3d=true
@@ -43,7 +43,7 @@ func _ready():
 		Art.part(room,Vector3(0,h,-2.08),Vector3(14,.125,.11),"80503b",true)
 	for i in 3:
 		var x:float=(i-1)*4.0
-		var tier:int=GameManager.station_levels[IDs[i]]
+		var tier:int=GameManager.station_levels.get(IDs[i],0)
 		var table:=Node3D.new()
 		room.add_child(table)
 		table.position.x=x
@@ -76,7 +76,9 @@ func _ready():
 		plaque.pixel_size=.009
 		plaque.position=Vector3(0,.48,1.13)
 		plaque.billboard=BaseMaterial3D.BILLBOARD_ENABLED
-		if i==0:
+		if IDs[0]=="generator":
+			utility(table,i,tier)
+		elif i==0:
 			Art.part(table,Vector3(0,1.07,0),Vector3(2.91,.068,.92),"3b493d")
 			Art.part(table,Vector3(-.25,1.19,.02),Vector3(1.75,.2,.26),"292a27",true)
 			Art.part(table,Vector3(.99,1.19,.02),Vector3(.98,.074,.09),"1c201f",true)
@@ -109,6 +111,43 @@ func _ready():
 			Art.part(table,Vector3(.87,1.12,.47),Vector3(.22,.15,.34),"30322d",false,true)
 	set_active(active)
 
+func utility(table:Node3D,index:int,tier:int):
+	if tier==0:
+		Art.part(table,Vector3(0,1.06,0),Vector3(2.6,.044,1.23),"29435a")
+		for n in 9:
+			Art.part(table,Vector3(-1.04+.26*n,1.09,0),Vector3(.012,.009,1.09),"99b1bb")
+		for n in 5:
+			Art.part(table,Vector3(0,1.09,-.46+n*.23),Vector3(2.28,.009,.011),"99b1bb")
+		return
+	if index==0:
+		for i in tier:
+			var p:=Vector3(-1.05+i*1.04,1.47,0)
+			Art.part(table,p,Vector3(.91,.83,1.26),"8a5e2c",true)
+			for k in 6:
+				Art.part(table,p+Vector3(-.26+.1*k,.09,.645),Vector3(.054,.46,.017),"242724")
+			for k in [-.42,.42]:
+				Art.part(table,p+Vector3(k,.49,0),Vector3(.062,.11,1.24),"282d2a",true)
+			Art.part(table,p+Vector3(-.2,.31,.663),Vector3(.22,.05,.024),"9bc869",false,false,true)
+			cylinder(table,p+Vector3(.22,.43,-.36),.108,.37,"34362f")
+	elif index==1:
+		for i in tier:
+			var p:=Vector3(-1.05+i*1.06,1.17,0)
+			Art.part(table,p,Vector3(.92,.26,.95),"6b4432",true)
+			Art.part(table,p+Vector3(0,.35,-.3),Vector3(.47,.67,.29),"423f35",true)
+			cylinder(table,p+Vector3(0,.1,.18),.37,.34,"333733")
+			for j in 8:
+				var tip:=Vector3.RIGHT.rotated(Vector3.UP,j*TAU/8)*.26
+				cylinder(table,p+tip+Vector3(0,.41,.18),.056,.12,"c18944")
+	else:
+		var frame:=Node3D.new()
+		table.add_child(frame)
+		frame.position=Vector3(0,1.53,0)
+		frame.rotation.x=.44
+		Art.part(frame,Vector3.ZERO,Vector3(3.21,.09,1.74),"a09f92",true)
+		for x in 8:
+			for z in 4:
+				Art.part(frame,Vector3(-1.35+x*.386,.05,-.6+z*.4),Vector3(.37,.042,.38),"243951" if (x+z)%2 else "293c50",true)
+
 func cylinder(parent:Node3D,p:Vector3,r:float,h:float,paint:String):
 	var bottle:=MeshInstance3D.new()
 	var shape:=CylinderMesh.new()
@@ -139,6 +178,8 @@ func dress(table:Node3D,station:int,tier:int):
 			Art.part(table,p+Vector3.UP*.12,Vector3(w,.24,.45),"4a533a" if station==0 else "6c6045")
 			Art.part(table,p+Vector3(0,.13,.23),Vector3(.21,.084,.016),"baaf91")
 			Art.top(table,p+Vector3.UP*.242,w,.45,0 if station==0 else 3)
+	if IDs[0]=="generator":
+		return
 	var paper:=Node3D.new()
 	table.add_child(paper)
 	paper.position=Vector3(-1.34,1.1,.39)

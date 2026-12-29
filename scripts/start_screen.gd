@@ -20,13 +20,13 @@ var staging:CanvasLayer
 var phase:Label
 var progress:ProgressBar
 var station_id:="workbench"
-var station_status:Label
 var deliveries:Button
 var refresh_time:=0.0
 var deploy:=Button.new()
 var supply:=Button.new()
 var trade_scroll:=0
 var current_page:=""
+var job_filter:=0
 const Armory=preload("res://scripts/armory.gd")
 const Grid=preload("res://scripts/field_grid.gd")
 
@@ -103,11 +103,12 @@ func _build_shell() -> void:
 
 	var navigation := VBoxContainer.new()
 	navigation.custom_minimum_size = Vector2(205, 0)
-	navigation.add_theme_constant_override("separation", 5)
+	navigation.add_theme_constant_override("separation", 3)
 	body.add_child(navigation)
 	navigation.add_child(_section_label("01   /   PREPARE"))
 	_add_navigation(navigation,"Character",_show_character)
 	_add_navigation(navigation,"Stash & equipment",_equip)
+	_add_navigation(navigation,"Armoury",_gunsmith)
 	_add_navigation(navigation,"Traders",_show_traders)
 	_add_navigation(navigation,"Map & contracts",_show_contracts)
 	_add_navigation(navigation,"Hideout",_show_hideout)
@@ -117,8 +118,8 @@ func _build_shell() -> void:
 	navigation.add_child(HSeparator.new())
 	navigation.add_child(_section_label("02   /   DEPLOY"))
 	_add_navigation(navigation,"World & co-op",_session)
-	location.add_item("East exit   /   NE")
-	location.add_item("West exit   /   NW")
+	location.add_item("East exit   /   Freight")
+	location.add_item("West exit   /   Intake")
 	location.custom_minimum_size.y=34
 	navigation.add_child(location)
 	location.item_selected.connect(func(_i):
@@ -131,7 +132,7 @@ func _build_shell() -> void:
 	mode.tooltip_text="Solo practice keeps your loadout intact. No loot or progress is saved."
 	mode.item_selected.connect(_mode_changed)
 	navigation.add_child(mode)
-	var hint:=_body_label("North exit. Stand at the green light for 4s.")
+	var hint:=_body_label("J opens your map. Hold the green exit for 4s.")
 	hint.custom_minimum_size.x=185
 	hint.modulate=Color("abb2a0")
 	navigation.add_child(hint)
@@ -246,14 +247,14 @@ func _show_character() -> void:
 	head.add_child(edit)
 	var weapons:=HBoxContainer.new()
 	stack.add_child(weapons)
-	for key in ["Rifleman","Scout","Breacher","Sidearm"]:
+	for key in ["Rifleman","K47","Scout","Breacher","Sidearm"]:
 		var id:String=key
 		var carried:=Armory.select(gear,id,false)
 		var held:bool=carried>=0 and gear[carried].id==id
 		var ready:bool=held and active==carried
 		var weapon:=Button.new()
 		weapon.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		weapon.custom_minimum_size=Vector2(112,86)
+		weapon.custom_minimum_size=Vector2(95,86)
 		var item:=LootDatabase.make_item(id)
 		weapon.text=item.name
 		weapon.add_theme_font_size_override("font_size",13)
@@ -467,7 +468,7 @@ func _guide():
 	_clear_page()
 	page_root.add_child(_section_label("FIELD GUIDE   /   WAREHOUSE"))
 	for line in [
-		"01    PREPARE    •    Select a weapon to pack it and its ammunition. Quick Outfit also packs protection and medical supplies. Get contracts from Traders.",
+		"01    PREPARE    •    Select a weapon and customise it in Armoury. Start The Last Shift in Map & contracts. Press J in raid to see the map and your objectives. Use F at the marked panels.",
 		"02    MOVE    •    You enter in the southwest. North is up. WASD moves, Shift sprints, Ctrl or C crouches, Q / E leans. Hold right mouse to aim.",
 		"03    ENGAGE    •    Left mouse fires. B switches auto / semi. Empty weapons reload automatically. R reloads early, Shift + R drops the old load, Alt + R checks it. G throws a grenade.",
 		"04    CLOSE QUARTERS    •    V or middle mouse instantly drops a nearby enemy, even mid-reload. Arcs show the direction of footsteps, alerts and shots. Chain kills within six seconds for bonus XP.",
@@ -516,6 +517,10 @@ func _debrief():
 	if r.get("cause","")!="":
 		list.add_child(_section_label("FATAL HIT"))
 		list.add_child(_body_label(r.cause))
+	if not r.get("orders",[]).is_empty():
+		list.add_child(_section_label("FIELD ORDERS"))
+		for line in r.orders:
+			list.add_child(_body_label(line))
 	var contacts:=[]
 	for faction in r.get("hits",{}):
 		contacts.append("%s × %d"%[faction,r.hits[faction]])
@@ -539,58 +544,69 @@ func _show_hideout():
 	_clear_page()
 	current_page="hideout"
 	var station:Dictionary=GameManager.STATIONS[station_id]
-	var tier:int=GameManager.station_levels[station_id]
-	var tabs:=HBoxContainer.new()
-	page_root.add_child(tabs)
+	var tier:int=GameManager.station_levels.get(station_id,0)
+	var gen:int=GameManager.station_levels.get("generator",0)
+	var solar:bool=GameManager.station_levels.get("solar",0)>0
+	var source:="SOLAR   /   ONLINE" if solar else ("GENERATOR    /    LEVEL %d"%gen if gen else "EMERGENCY POWER")
+	page_root.add_child(_section_label("HIDEOUT     /     "+source))
+	var row:=HBoxContainer.new()
+	row.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	page_root.add_child(row)
+	var tabs:=VBoxContainer.new()
+	tabs.custom_minimum_size.x=197
+	row.add_child(tabs)
 	for id in GameManager.STATIONS:
 		var tab:=Button.new()
-		tab.text=GameManager.STATIONS[id].name.to_upper()
-		tab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		tab.custom_minimum_size.y=31
+		tab.text="  "+GameManager.STATIONS[id].name.to_upper()+"    "+str(int(GameManager.station_levels.get(id,0)))+("/1" if id=="solar" else "/3")
+		tab.alignment=HORIZONTAL_ALIGNMENT_LEFT
+		tab.size_flags_vertical=Control.SIZE_EXPAND_FILL
+		tab.custom_minimum_size.y=30
+		if id==station_id:
+			tab.add_theme_stylebox_override("normal",_button_style(Color("514128")))
 		tab.pressed.connect(_choose_station.bind(id))
 		tabs.add_child(tab)
 	var room:=preload("res://scripts/ui/safehouse.gd").new()
+	if station_id in ["generator","salvage","solar"]:
+		room.IDs=["generator","salvage","solar"]
 	room.active=room.IDs.find(station_id)
 	room.selected.connect(_choose_station)
-	page_root.add_child(room)
-	station_status=_body_label()
-	page_root.add_child(station_status)
+	room.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	row.add_child(room)
+	page_root.add_child(_body_label(station.description))
+	var plan:=GameManager.station_plan(station_id)
+	if not plan.is_empty() and plan.list!="":
+		var req:=_body_label("NEXT    /    "+plan.list)
+		req.modulate=Color("acd7b1") if plan.ready else Color("efbc82")
+		page_root.add_child(req)
 	var bar:=HBoxContainer.new()
 	page_root.add_child(bar)
 	var upgrade:=Button.new()
-	upgrade.text="MAX LEVEL" if tier>=2 else "UPGRADE   %d"%(station.upgrade_cost*(tier+1))
-	upgrade.disabled=tier>=2
+	upgrade.text="FULLY BUILT" if plan.is_empty() else "BUILD   LV %d    /    %d"%[plan.next,plan.cost]
+	upgrade.disabled=plan.is_empty() or not plan.ready
 	upgrade.pressed.connect(_upgrade_station.bind(station_id))
 	bar.add_child(upgrade)
-	if station_id!="intel_desk":
-		var craft:=Button.new()
-		var medical:=station_id=="med_station"
-		craft.text="CRAFT TRAUMA KIT" if medical else "CRAFT 5.56"
-		craft.disabled=tier<1 or GameManager.jobs.any(func(job):return job.station==station_id)
-		craft.pressed.connect(_craft.bind(station_id,"medkit" if medical else "ammo_556"))
-		bar.add_child(craft)
-	if station_id=="workbench":
-		var mods:=Button.new()
-		mods.text="MOD WEAPONS"
-		mods.tooltip_text="Right-click a weapon and select Mod."
-		mods.pressed.connect(_equip)
-		bar.add_child(mods)
+	if GameManager.RECIPES.has(station_id):
+		var recipes:=OptionButton.new()
+		var make:=Button.new()
+		make.text="CRAFT"
+		var keys:Array=GameManager.RECIPES[station_id].keys()
+		for key in keys:
+			var r:=GameManager.recipe(station_id,key)
+			recipes.add_item("L%d   %s   /   %s + %d   ·   %ds"%[r.tier,LootDatabase.ITEMS[key].name,LootDatabase.ITEMS[r.input].name,r.cost,r.delay])
+		recipes.item_selected.connect(func(n):make.disabled=not GameManager.recipe(station_id,keys[n]).ready)
+		make.disabled=not GameManager.recipe(station_id,keys[0]).ready
+		make.pressed.connect(func():_craft(station_id,keys[recipes.selected]))
+		bar.add_child(recipes)
+		bar.add_child(make)
 	deliveries=Button.new()
 	deliveries.pressed.connect(_collect)
 	bar.add_child(deliveries)
 	for b in bar.get_children():
-		b.custom_minimum_size.y=35
+		b.custom_minimum_size.y=37
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_refresh_jobs()
 
 func _refresh_jobs():
-	var tier:int=GameManager.station_levels[station_id]
-	var text:String=GameManager.STATIONS[station_id].description
-	if station_id!="intel_desk":
-		var med:=station_id=="med_station"
-		var cost:=roundi((650 if med else 400)*(.65 if tier>=2 else 1.0))
-		text="Recipe   /   %s + %d roubles   ·   %ds   /   FiR materials save 25%%"%["Bandage" if med else "Rifle bolt assembly",cost,18 if tier>=2 else 40]
-	station_status.text=text
 	var due:=INF
 	for task in GameManager.jobs+GameManager.returns:
 		due=minf(due,task.end-Time.get_unix_time_from_system())
@@ -676,56 +692,71 @@ func _build_dialogue(trader: Dictionary) -> void:
 		work.pressed.connect(_select_topic.bind("work"))
 		page_root.add_child(work)
 
-func _build_trader_work(trader: Dictionary) -> void:
-	if not GameManager.QUESTS.any(func(q):return q.trader==trader.name):
-		page_root.add_child(_body_label("No contracts here. Speak to Hale or Varga."))
-		return
-	page_root.add_child(_body_label("Current work from %s" % trader.name))
-	for quest in GameManager.get_quests():
-		if quest.trader != trader.name:
-			continue
-		var row := HBoxContainer.new()
-		page_root.add_child(row)
-		var description := _body_label("%s\n%s" % [quest.name, quest.description])
-		description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(description)
-		var quest_id: String = quest.id
-		var action := Button.new()
-		if GameManager.is_quest_completed(quest_id):
-			action.text = "COMPLETE"
-			action.disabled = true
-		elif GameManager.is_quest_accepted(quest_id):
-			action.text = "ACCEPTED"
-			action.disabled = true
-		else:
-			action.text = "ACCEPT CONTRACT"
-			action.pressed.connect(_accept_quest.bind(quest_id))
-		row.add_child(action)
+func _build_trader_work(trader:Dictionary):
+	_job_list(page_root,trader.name,false)
 
-func _build_trader_turn_in(trader: Dictionary) -> void:
-	if not GameManager.QUESTS.any(func(q):return q.trader==trader.name and GameManager.active_quests().has(q.id)):
-		page_root.add_child(_body_label("No active contracts for this trader. Open Contracts to accept one."))
-		return
-	page_root.add_child(_body_label("Turn in secured contract items to receive payment and reputation."))
-	for quest in GameManager.get_quests():
-		if quest.trader != trader.name or not GameManager.active_quests().has(quest.id):
+func _build_trader_turn_in(trader:Dictionary):
+	_job_list(page_root,trader.name,true)
+
+func _job_list(parent:Control,who:String,turn:bool):
+	var scroll:=ScrollContainer.new()
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	parent.add_child(scroll)
+	var list:=VBoxContainer.new()
+	list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation",7)
+	scroll.add_child(list)
+	var p:=GameManager.profile()
+	var chapter:=""
+	for q in GameManager.QUESTS:
+		var active:bool=q.id in p.active and q.id not in p.done
+		if (who!="" and q.trader!=who) or (turn and not active):
 			continue
-		var row := HBoxContainer.new()
-		page_root.add_child(row)
-		var description := _body_label("%s  /  %s" % [
-			quest.name, "ITEM SECURED" if GameManager.has_quest_item(quest.id) else "ITEM NOT SECURED",
-		])
-		description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(description)
-		var turn_in := Button.new()
-		turn_in.text = "TURN IN  +%d" % int(quest.reward)
-		turn_in.disabled = not GameManager.has_quest_item(quest.id)
-		turn_in.pressed.connect(_turn_in_quest.bind(quest.id))
-		row.add_child(turn_in)
+		var story:bool=q.get("story",false)
+		if who=="" and ((job_filter==1 and not story) or (job_filter==2 and story) or (job_filter==3 and not active)):
+			continue
+		var heading:="THE LAST SHIFT    /    STORY" if story else "SIDE CONTRACTS"
+		if chapter!=heading:
+			chapter=heading
+			list.add_child(_section_label(heading))
+		var done:bool=q.id in p.done
+		var unlocked:=GameManager.unlocked(q)
+		var ready:bool=active and GameManager.has_quest_item(q.id)
+		var line:=HBoxContainer.new()
+		list.add_child(line)
+		var title:=_body_label(q.name+"    ·    "+_format_money(q.reward))
+		title.add_theme_font_size_override("font_size",16)
+		title.modulate=Color("f6ce8b") if unlocked else Color("939887")
+		line.add_child(title)
+		var btn:=Button.new()
+		btn.custom_minimum_size=Vector2(101,30)
+		btn.text="COMPLETE" if done else ("LOCKED" if not unlocked else ("TURN IN" if ready else ("ACTIVE" if active else "ACCEPT")))
+		btn.disabled=done or not unlocked or (active and not ready)
+		btn.pressed.connect(_contract_action.bind(q,active))
+		line.add_child(btn)
+		if done and story:
+			var entry:=_body_label("LOG   /   "+GameManager.Shift.EVIDENCE[q.id][1])
+			entry.modulate=Color("acc3af")
+			list.add_child(entry)
+		if unlocked and not done:
+			list.add_child(_body_label((q.trader+"   /   " if who=="" else "")+q.description))
+			if story:
+				var reward:=_body_label("+   "+LootDatabase.ITEMS[GameManager.Shift.EVIDENCE[q.id][0]].name+" on completion")
+				reward.modulate=Color("afbb97")
+				list.add_child(reward)
+			if active:
+				var goal:=_body_label("›   "+GameManager.Shift.goal(p,q))
+				goal.modulate=Color("8fd3ac") if ready else Color("ffd584")
+				list.add_child(goal)
+		list.add_child(HSeparator.new())
+	if list.get_child_count()==0:
+		list.add_child(_body_label("Accept a contract first. Your progress will appear here."))
 
 func _build_trader_trade(trader:Dictionary):
 	var buy:=trader_topic=="trade"
-	page_root.add_child(_body_label("Purchases go to your stash. Select a gun on Character to equip it." if buy else "Hale pays more for guns, Varga for medicine and Rook for parts and barter goods."))
+	page_root.add_child(_body_label("Purchases go to your stash. Equip guns on Character. Hale includes two spare magazines with a K-47." if buy else "Hale pays more for guns, Varga for medicine and Rook for parts and barter goods."))
 	var scroll:=ScrollContainer.new()
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
@@ -794,43 +825,33 @@ func _deal(scroll:ScrollContainer,buy:bool,id:String,index:int):
 func _show_contracts():
 	_clear_page()
 	current_page="contracts"
-	page_root.add_child(_section_label("WAREHOUSE    /    "+("WEST EXIT" if location.selected else "EAST EXIT")))
+	var filters:=HBoxContainer.new()
+	page_root.add_child(filters)
+	var plant_title:=_section_label("KESTREL WORKS    /    "+("WEST GATE" if location.selected else "EAST GATE"))
+	plant_title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	filters.add_child(plant_title)
+	for n in 4:
+		var chip:=Button.new()
+		chip.text=["ALL","STORY","SIDE JOBS","ACTIVE"][n]
+		chip.custom_minimum_size=Vector2(95,29)
+		if job_filter==n:
+			chip.add_theme_stylebox_override("normal",_button_style(Color("514128")))
+		chip.pressed.connect(func():
+			job_filter=n
+			_show_contracts())
+		filters.add_child(chip)
 	var row:=HBoxContainer.new()
-	row.add_theme_constant_override("separation",19)
+	row.add_theme_constant_override("separation",20)
 	row.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	page_root.add_child(row)
 	var plan:=preload("res://scripts/ui/briefing.gd").new()
 	plan.west=location.selected==1
 	row.add_child(plan)
-	var scroll:=ScrollContainer.new()
-	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	row.add_child(scroll)
-	var list:=VBoxContainer.new()
-	list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	list.add_theme_constant_override("separation",8)
-	scroll.add_child(list)
-	for quest in GameManager.get_quests():
-		var done:=GameManager.is_quest_completed(quest.id)
-		var active:=GameManager.is_quest_accepted(quest.id)
-		var found:=GameManager.has_quest_item(quest.id)
-		var header:=HBoxContainer.new()
-		list.add_child(header)
-		var title:=_section_label(quest.name+"   /   "+_format_money(quest.reward))
-		title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		header.add_child(title)
-		var button:=Button.new()
-		header.add_child(button)
-		button.custom_minimum_size=Vector2(115,28)
-		button.text="COMPLETE" if done else ("TURN IN" if found and active else ("ACTIVE" if active else "ACCEPT"))
-		button.disabled=done or (active and not found)
-		button.pressed.connect(_contract_action.bind(quest,active))
-		list.add_child(_body_label(quest.trader+"   ·   "+quest.description))
-		list.add_child(HSeparator.new())
-	var intel:int=GameManager.station_levels.get("intel_desk",0)
-	page_root.add_child(_body_label(["Gold shows the keyless route under the catwalk. Use the blue Dispatch key for the east shortcut." if not location.selected else "Head north through the west door. Use the yellow gate key or breach with Space.","Amber areas mark possible contract locations. The dotted line leads to the exit.","Amber circles mark possible item locations. The dotted line leads to the exit."][intel]))
+	_job_list(row,"",false)
+	page_root.add_child(_body_label("J   /   Map and objectives in raid.    F   /   Use a terminal.    Practice leaves your campaign unchanged."))
 
 func _contract_action(quest:Dictionary,active:bool):
+	var stay:=current_page=="contracts"
 	for trader in GameManager.get_traders():
 		if trader.name==quest.trader:
 			selected_trader_id=trader.id
@@ -838,7 +859,8 @@ func _contract_action(quest:Dictionary,active:bool):
 		_turn_in_quest(quest.id)
 	else:
 		_accept_quest(quest.id)
-	_show_contracts()
+	if stay:
+		_show_contracts()
 
 func _select_topic(topic: String) -> void:
 	trade_scroll=0
@@ -856,12 +878,12 @@ func _reset_dialogue() -> void:
 	_show_traders()
 
 func _accept_quest(quest_id: String) -> void:
-	if GameManager.is_quest_accepted(quest_id) or GameManager.get_quest(quest_id).is_empty():
+	if GameManager.is_quest_accepted(quest_id) or not GameManager.unlocked(GameManager.get_quest(quest_id)):
 		return
 	NetworkManager.mirror("accept",quest_id)
 	GameManager.accept_quest(quest_id)
 	AudioManager.confirm("accept")
-	message_label.text = "Contract accepted. Its marked objective can now spawn in the raid."
+	message_label.text = "Contract accepted. Press J in raid to review your objectives."
 	_show_traders()
 
 func _turn_in_quest(quest_id: String) -> void:
@@ -870,7 +892,7 @@ func _turn_in_quest(quest_id: String) -> void:
 		AudioManager.confirm("paid")
 		message_label.text = "Contract complete. Payment and trader reputation received."
 	else:
-		message_label.text = "The secured quest item is not in your stash."
+		message_label.text = "The contract requirements are incomplete."
 	_show_traders()
 
 func _buy_item(item_id: String) -> void:
@@ -963,6 +985,8 @@ func _refresh_equipment():
 	_update_money()
 	if current_page=="hideout":
 		_show_hideout()
+	elif current_page=="smith":
+		_gunsmith(work_index)
 	if equipment.visible:
 		_equip()
 	_refresh_deploy()
@@ -1014,3 +1038,114 @@ func _process(_dt):
 	progress.value=0.0 if NetworkManager.waiting else pct*100.0
 	var state:="Waiting for host" if NetworkManager.waiting else ("Checking equipment" if pct<.35 else ("Preparing squad and patrols" if pct<.7 else "Synchronizing raid"))
 	phase.text=state+"     /     "+("West gate" if NetworkManager.location else "East gate")
+
+var work_index:=-1
+var mount:="Muzzle"
+var memory_slot:="A"
+
+func _gunsmith(index:=-1):
+	_clear_page()
+	current_page="smith"
+	var top:=HBoxContainer.new()
+	page_root.add_child(top)
+	top.add_child(_section_label("ARMOURY    /    "))
+	var select:=OptionButton.new()
+	top.add_child(select)
+	select.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var gear:=GameManager.prepared_inventory.slots
+	var store:=GameManager.stash.slots
+	var indices:=[]
+	for i in range(gear.size())+range(100,100+store.size()):
+		var it:Dictionary=gear[i] if i<100 else store[i-100]
+		if it.get("type","")=="weapon":
+			select.add_item(("KIT   " if i<100 else "STASH   ")+it.name+"   ·   "+str(Armory.count(it))+" rounds",i)
+			indices.append(i)
+	if indices.is_empty():
+		page_root.add_child(_body_label("No weapon in storage. Visit Hale to buy a receiver."))
+		return
+	if index<0:
+		index=Armory.select(gear,GameManager.selected_loadout,false)
+	work_index=index if index in indices else indices[0]
+	select.select(indices.find(work_index))
+	select.item_selected.connect(func(n):_gunsmith(indices[n]))
+	var w:Dictionary=gear[work_index] if work_index<100 else store[work_index-100]
+	var choices:=OptionButton.new()
+	for name in ["Preset A","Preset B"]:
+		choices.add_item(name)
+	choices.selected=0 if memory_slot=="A" else 1
+	choices.item_selected.connect(func(n):
+		memory_slot="A" if n==0 else "B"
+		_gunsmith(work_index))
+	top.add_child(choices)
+	for op in ["save_build","apply_build"]:
+		var button:=Button.new()
+		button.text="SAVE" if op=="save_build" else "ASSEMBLE"
+		var key:String=w.id+"_"+memory_slot
+		if op=="apply_build":
+			button.disabled=not GameManager.presets.has(key)
+			button.tooltip_text="Uses your stash. Missing parts leave your weapon unchanged."
+			if not button.disabled:
+				var parts:PackedStringArray=[]
+				for part in GameManager.presets[key]:
+					parts.append(LootDatabase.ITEMS[part].name)
+				button.tooltip_text+="\n"+", ".join(parts)
+		button.pressed.connect(_smith_order.bind(op,memory_slot))
+		top.add_child(button)
+	for b in top.get_children():
+		b.custom_minimum_size.y=34
+	var layout:=HBoxContainer.new()
+	layout.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	layout.add_theme_constant_override("separation",16)
+	page_root.add_child(layout)
+	var view:=preload("res://scripts/ui/blueprint.gd").new()
+	view.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	layout.add_child(view)
+	view.setup(w,mount)
+	view.choose.connect(func(key):
+		mount=key
+		_gunsmith(work_index))
+	var right:=VBoxContainer.new()
+	right.custom_minimum_size.x=227
+	right.add_theme_constant_override("separation",7)
+	layout.add_child(right)
+	right.add_child(_section_label("PERFORMANCE"))
+	var stats:=Armory.stats(w)
+	var spec:Array=Armory.specs[w.id]
+	for row in [["Damage",str(spec[1])+"   ×   "+str(spec[5])],["Ergonomics",str(stats.ergo)],["Recoil","%d%%"%roundi(100*stats.recoil)],["Aimed spread","%d%%"%roundi(stats.accuracy*stats.handling*100)],["Reload","%.2f s"%Armory.reload_seconds(w)],["Weight","%.2f kg"%w.weight]]:
+		var line:=HBoxContainer.new()
+		right.add_child(line)
+		line.add_child(_body_label(row[0]))
+		var val:=Label.new()
+		val.text=row[1]
+		val.modulate=Color("f1cb85")
+		line.add_child(val)
+	right.add_child(HSeparator.new())
+	right.add_child(_section_label(mount.to_upper()+"    /    ROOK"))
+	for bit in Armory.SLOTS[mount]:
+		var installed:bool=bit in w.mods
+		var owned:=GameManager.stash.contains(bit)
+		var btn:=Button.new()
+		right.add_child(btn)
+		btn.text=LootDatabase.ITEMS[bit].name+"   ·   "+("Remove" if installed else ("Fit" if owned else "Buy %d"%GameManager.trader_price("fixer",bit)))
+		btn.disabled=not installed and not Armory.supports(w.id,bit)
+		btn.custom_minimum_size.y=34
+		btn.pressed.connect(_smith_order.bind("mod" if installed or owned else "buy",bit))
+		var desc:=_body_label(Armory.EFFECTS[bit])
+		desc.add_theme_font_size_override("font_size",13)
+		right.add_child(desc)
+	page_root.add_child(_body_label("Select a mount to inspect parts. Fitting a replacement returns the old part to storage. Presets are saved per weapon model."))
+
+func _smith_order(op:String,bit:String):
+	if op=="buy":
+		if GameManager.buy_from_trader("fixer",bit):
+			NetworkManager.mirror("buy","fixer",bit)
+			message_label.text="Purchased. Choose Fit to install."
+		else:
+			message_label.text="Check your balance and free space in storage."
+	elif GameManager.workshop(op,work_index,bit):
+		NetworkManager.mirror(op,bit,"",work_index)
+		message_label.text={"mod":"Weapon updated.","save_build":"Saved preset "+memory_slot,"apply_build":"Preset assembled from storage."}[op]
+	else:
+		message_label.text="Parts missing or incompatible. Check the preset and Rook's stock."
+	_update_money()
+	_gunsmith(work_index)

@@ -87,6 +87,9 @@ func run():
 	GameManager.restore(casualty.profile)
 	check(GameManager.stash.contains("quest_medical_case") and not GameManager.turn_in_quest("medical_case"),"Secured items survive death without fresh FiR credit")
 	check(casualty.bag[24].is_empty() and casualty.bag[33].id=="armband" and casualty.bag[35].id=="knife","Loss preserves armband and knife")
+	factory_run(world)
+	campaign(world)
+	progression()
 	world.queue_free()
 	await frames(100)
 	get_tree().quit(1 if failed else 0)
@@ -212,3 +215,152 @@ func arcade(world,actor):
 	world.elapsed+=7
 	world.inflict(actor,far,1,200)
 	check(actor.chain==1,"Kill chain expires after six seconds")
+
+const Shift=preload("res://scripts/shift.gd")
+const Plant=preload("res://scripts/plant.gd")
+
+func path_ok(world,p:Vector3)->bool:
+	return not world.grid.get_id_path(Vector2i(-28,24),Vector2i(roundi(2*p.x),roundi(2*p.z))).is_empty()
+
+func factory_run(world):
+	var plan:=Plan.create([GameManager.profile()],0)
+	var roles:={}
+	var blocked:=[]
+	for patrol in plan.patrols:
+		roles[patrol[1]]=roles.get(patrol[1],0)+1
+		if patrol[0].y==0 and not path_ok(world,patrol[0]):
+			blocked.append(patrol)
+	check(roles=={"PMC":12,"Scav":27,"Boss":1,"Guard":2,"Raider":3},"Factory roster contains all 45 patrols")
+	check(blocked.is_empty(),"Ground patrols reachable from loading bay "+str(blocked))
+	check(Plan.create([GameManager.profile()],2).patrols.is_empty(),"No-AI mode stays empty")
+	blocked.clear()
+	for point in Shift.NODES:
+		if not path_ok(world,point[0]):
+			blocked.append(point[1])
+	check(blocked.is_empty() and path_ok(world,Plant.WEST) and path_ok(world,Plant.EAST),"Routes to both gates and all terminals "+str(blocked))
+	var batteries:=0
+	for box in plan.loot:
+		for item in box[2]:
+			if item.id=="battery" and item.fresh and path_ok(world,box[0]):
+				batteries+=1
+	check(batteries==6,"All six battery toolboxes can be reached")
+	blocked.clear()
+	for choices in QuestManager.POINTS.values():
+		for point in choices:
+			if not path_ok(world,point):
+				blocked.append(point)
+	check(blocked.is_empty(),"All legacy mission caches reachable "+str(blocked))
+
+func terminal(world,a,n:int):
+	a.position=Shift.NODES[n][0]+Vector3.BACK*.74
+	world.apply_order(a.peer,"context_task",n,-1,false)
+
+func campaign(world):
+	GameManager.restore({})
+	GameManager.accept_quest("flood")
+	check(not GameManager.is_quest_accepted("flood"),"Campaign requires the preceding chapter")
+	GameManager.accept_quest("timecard")
+	GameManager.accept_quest("cells")
+	GameManager.accept_quest("cold_bore")
+	world.spawn(31,Vector3.ZERO,"Operator",GameManager.profile())
+	var a=world.actors[31]
+	terminal(world,a,1)
+	check(Shift.progress(a.profile,"timecard")==0,"Out of sequence interaction rejected")
+	terminal(world,a,0)
+	terminal(world,a,1)
+	check(Shift.progress(a.profile,"timecard")==2,"Two distinct terminals complete a chapter")
+	world.spawn(-161,Vector3(-2,0,2),"Scav")
+	world.inflict(a,world.actors[-161],1,100)
+	check(Shift.progress(a.profile,"cold_bore")==0,"Regular rifle excluded from build challenge")
+	a.bag[24]=LootDatabase.make_item("K47")
+	a.bag[24].mods=["device","reflex","brake"]
+	world.spawn(-162,Vector3(-2,0,2),"Scav")
+	world.inflict(a,world.actors[-162],1,100)
+	check(Shift.progress(a.profile,"cold_bore")==1,"K-47 kill with both attachments earns credit")
+	world.resolve(a,true)
+	GameManager.restore(JSON.parse_string(JSON.stringify(a.profile)))
+	check(GameManager.turn_in_quest("timecard") and not GameManager.turn_in_quest("timecard"),"Story survives JSON round trip and pays once")
+	GameManager.accept_quest("flood")
+	check(GameManager.is_quest_accepted("flood"),"Next chapter unlocked")
+	GameManager.store_item(LootDatabase.make_item("battery",3))
+	check(not GameManager.turn_in_quest("cells"),"Bought materials do not count as raid loot")
+	var b:=LootDatabase.make_item("battery",4)
+	b.fir=true
+	GameManager.store_item(b)
+	check(GameManager.turn_in_quest("cells") and Shift.item_count(GameManager.stash.slots,"battery")==1,"Hand-in consumes exactly three extracted units")
+	world.spawn(32,Vector3.ZERO,"Operator",GameManager.profile())
+	a=world.actors[32]
+	terminal(world,a,2)
+	terminal(world,a,3)
+	Shift.settle(a,false)
+	check(Shift.progress(a.profile,"flood")==0,"Failed escape resets a same-raid chapter")
+	terminal(world,a,2)
+	terminal(world,a,3)
+	Shift.settle(a,true)
+	check(Shift.progress(a.profile,"flood")==3,"Both pump controls plus exit complete recovery")
+	a.profile.active.append("static")
+	terminal(world,a,4)
+	a.position+=Vector3.RIGHT*5
+	Shift.update(world,a,.1)
+	check(a.hold_id<0 and Shift.progress(a.profile,"static")==0,"Defence timer resets outside the marked radius")
+	terminal(world,a,4)
+	Shift.update(world,a,23)
+	check(a.hold_id<0 and Shift.progress(a.profile,"static")==1,"Successful radio hold recorded")
+	a.profile.active.append("triage")
+	a.bag[0]=LootDatabase.make_item("bandage")
+	terminal(world,a,9)
+	check(Shift.progress(a.profile,"triage")==1 and a.bag[0].is_empty(),"Clinic drop consumes the supplied bandage")
+	a.profile.active.append("mercy")
+	terminal(world,a,11)
+	world.spawn(-163,Vector3(-2,0,2),"PMC")
+	world.inflict(a,world.actors[-163],1,110)
+	check(Shift.progress(a.profile,"mercy")==0,"No-kill contract invalidated on kill")
+
+	a.profile.active.append("escort")
+	a.profile.active.append("foreman")
+	a.profile.active.append("broadcast")
+	a.position=Vector3(45,0,-12)
+	for k in 3:
+		world.spawn(-170-k,Vector3(45,0,-15),"PMC")
+		world.inflict(a,world.actors[-170-k],1,150)
+	check(Shift.progress(a.profile,"escort")==3,"Sector and faction challenge counts PMC kills")
+	world.spawn(-180,Vector3(63,0,-44),"Boss")
+	var foreman=world.actors[-180]
+	check("brake" in foreman.bag[24].mods and foreman.bag[24].id=="K47","Foreman carries a recoverable custom K-47")
+	world.inflict(a,foreman,1,200)
+	terminal(world,a,5)
+	check(Shift.progress(a.profile,"foreman")==2,"Boss kill unlocks the gate interlock")
+	terminal(world,a,6)
+	Shift.update(world,a,31)
+	world.resolve(a,true)
+	check(Shift.progress(a.profile,"broadcast")==2 and a.profile.report.orders.size()>0,"Final transmission requires extraction and appears in report")
+
+func progression():
+	GameManager.restore({})
+	GameManager.money=180000
+	GameManager.station_levels={}
+	check(not GameManager.upgrade_station("solar"),"Solar locked without grid and materials")
+	for id in ["wire_spool","radio","weapon_part","battery"]:
+		GameManager.store_item(LootDatabase.make_item(id,30))
+	check(GameManager.upgrade_station("generator") and GameManager.upgrade_station("generator") and GameManager.upgrade_station("generator") and not GameManager.upgrade_station("generator"),"Generator builds through level three")
+	for id in ["workbench","intel_desk","med_station","salvage"]:
+		for n in 3:
+			GameManager.upgrade_station(id)
+	check(GameManager.station_levels.values().all(func(t):return t==3) and GameManager.station_levels.size()==5,"All production rooms reach their final tier")
+	var r:=GameManager.recipe("workbench","ammo_762")
+	check(GameManager.upgrade_station("solar") and GameManager.recipe("workbench","ammo_762").cost<r.cost and GameManager.recipe("workbench","ammo_762").delay<r.delay,"Solar cuts both job time and price")
+	check(GameManager.craft_item("workbench","ammo_762") and not GameManager.craft_item("workbench","ammo_762"),"Craft job occupies its station")
+	GameManager.jobs[0].end=0
+	check(GameManager.collect_jobs()==1 and GameManager.stash.contains("ammo_762"),"Completed recipe delivers one magazine")
+	GameManager.store_item(LootDatabase.make_item("brake"))
+	GameManager.store_item(LootDatabase.make_item("reflex"))
+	GameManager.workshop("mod",24,"reflex")
+	GameManager.workshop("mod",24,"brake")
+	GameManager.workshop("save_build",24,"A")
+	GameManager.workshop("mod",24,"suppressor")
+	var gun:Dictionary=GameManager.prepared_inventory.slots[24]
+	check("suppressor" in gun.mods and "brake" not in gun.mods and GameManager.stash.contains("brake"),"Swapping muzzle parts returns the old part")
+	check(GameManager.workshop("apply_build",24,"A") and "brake" in gun.mods and "reflex" in gun.mods and not Armory.stats(gun).quiet,"Reassemble saved configuration")
+	GameManager.workshop("mod",24,"brake")
+	GameManager.stash.remove_item(GameManager._find_stash_item("brake"))
+	check(not GameManager.workshop("apply_build",24,"A") and "brake" not in gun.mods,"Missing parts leave the assembly untouched")

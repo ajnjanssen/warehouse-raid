@@ -131,7 +131,7 @@ func build(role:String):
 	muzzle_can=Art.part(gun,Vector3.ZERO,Vector3(.117,.12,.258),"353530",true)
 	foregrip=Art.part(gun,Vector3(0,-.021,-.51),Vector3(.163,.19,.148),"4a4937",true)
 	rear=Art.part(gun,Vector3(0,0,.196),Vector3(.118,.107,.24),"746851",true)
-	for id in ["Rifleman","Scout","Breacher","Sidearm"]:
+	for id in ["Rifleman","Scout","Breacher","Sidearm","K47"]:
 		weapons[id]=make_gun(id)
 
 func make_gun(id:String)->Node3D:
@@ -143,7 +143,7 @@ func make_gun(id:String)->Node3D:
 		Art.part(root,Vector3(0,.082,-.241),Vector3(.027,.038,.045),"ada78b",true)
 		return root
 	var length:=barrel_length(id)
-	var wood:=id=="Breacher"
+	var wood:=id in ["Breacher","K47"]
 	var short:=id=="Scout"
 	var dark:="222522"
 	Art.part(root,Vector3(0,.0,.13),Vector3(.108,.105,.32),"423c30" if wood else dark,true)
@@ -152,7 +152,9 @@ func make_gun(id:String)->Node3D:
 	Art.part(root,Vector3(0,0,-length*.63),Vector3(.064,.07,length*.73),dark,true)
 	Art.part(root,Vector3(0,0,-length*.52),Vector3(.112,.13,length*.37),"865235" if wood else "3b3d34",true)
 	Art.part(root,Vector3(0,0,-length+.04),Vector3(.086,.08,.105),"191b19",true)
-	if wood:
+	if id=="K47":
+		Art.part(root,Vector3(0,-.27,-.28),Vector3(.099,.19,.12),dark,true).rotation.x=.44
+	elif wood:
 		Art.part(root,Vector3(0,-.052,-.67),Vector3(.05,.06,.56),dark,true)
 	else:
 		Art.part(root,Vector3(0,.098,-.13),Vector3(.094,.075,.09 if short else .21),"131716",true)
@@ -213,11 +215,11 @@ func pose(a,dt:float):
 	for id in weapons:
 		weapons[id].visible=id==stock
 	muzzle=barrel_length(stock)+.12*int("barrel" in a.mods)
-	muzzle_can.visible="suppressor" in a.mods or "barrel" in a.mods
+	muzzle_can.visible="suppressor" in a.mods or "barrel" in a.mods or "brake" in a.mods
 	muzzle_can.position.z=-muzzle-.06
 	muzzle+=.19*int("suppressor" in a.mods)
-	foregrip.visible="grip" in a.mods or "handguard" in a.mods
-	rear.visible="stock" in a.mods
+	foregrip.visible="angle" in a.mods or "grip" in a.mods or "handguard" in a.mods
+	rear.visible="stock" in a.mods or "pad" in a.mods
 	band.visible=bool(a.outfit&8)
 	headset.visible=bool(a.outfit&16)
 	mask.visible=bool(a.outfit&32)

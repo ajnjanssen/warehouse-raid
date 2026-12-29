@@ -1,5 +1,7 @@
 extends CanvasLayer
 const Armory=preload("res://scripts/armory.gd")
+var task:=Label.new()
+var chart_map:=preload("res://scripts/ui/briefing.gd").new()
 var hint:=Label.new()
 var weapon:=Label.new()
 var slots:=Label.new()
@@ -22,7 +24,10 @@ func _ready():
 	chart.compact=true
 	add_child(chart)
 	chart.size=Vector2(79,152)
-	for label in [hint,weapon,slots,notice,injury,kill_line]:
+	chart_map.in_field=true
+	add_child(chart_map)
+	chart_map.hide()
+	for label in [hint,weapon,slots,notice,injury,kill_line,task]:
 		add_child(label)
 		label.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		label.add_theme_font_size_override("font_size",14)
@@ -80,6 +85,32 @@ func update(world,a,options:Array):
 	if not visible or a.bag.size()<Armory.SIZE:
 		return
 	var size:=get_viewport().get_visible_rect().size
+	chart_map.visible=world.journal_open
+	var dest:Vector3=world.evac-a.position
+	var bearing:String=["E","SE","S","SW","W","NW","N","NE"][posmod(roundi(atan2(dest.z,dest.x)/(PI/4)),8)]
+	var status:="[J]   "+("WEST" if NetworkManager.location else "EAST")+" GATE    /    %s   %d m"%[bearing,roundi(dest.length())]
+	if world.journal_open:
+		chart_map.position=Vector2(17,17)
+		chart_map.operator=a.position
+		chart_map.tasks=world.journal
+		chart_map.active_ids=world.journal_ids
+		chart_map.west=NetworkManager.location==1
+		chart_map.queue_redraw()
+		status+="    ·    OBJECTIVES"
+		if world.journal.size()>7:
+			status+="    /    Scroll for more"
+		for row in world.journal.slice(world.journal_page*7,world.journal_page*7+7):
+			status+="\n\n"+row[0]+"\n"+row[1]
+		if world.journal.is_empty():
+			status+="\n\nNo active contracts"
+	elif not world.journal.is_empty():
+		var row:Array=world.journal[0]
+		status+="\n"+row[1]
+		if row[2].is_finite():
+			status+="   ·   %d m"%roundi(a.position.distance_to(row[2]))
+	if a.hold_id>=0:
+		status+="\nHOLD    /    %.1f s    ·    Stay within 4 m"%a.hold_time
+	line(task,status,Vector2(447 if world.journal_open else 18,17))
 	impacts.camera=world.camera
 	impacts.center=a.position
 	impacts.aim_cursor=world.aim_cursor

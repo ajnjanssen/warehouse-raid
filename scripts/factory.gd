@@ -19,7 +19,7 @@ func build(root:Node3D):
 	mat.albedo_texture=load("res://assets/floor.png")
 	mat.uv1_scale=Vector3.ONE*.15
 	Art.part(annex,Vector3.ZERO,Vector3(13,.4,32),"41463f").material_override=mat
-	for w in [[27.5,-16,13,.4],[27.5,16,13,.4],[34,0,.4,32],[27,1,7,.42],[32,1,3,.42]]:
+	for w in [[27.5,16,13,.4],[27,1,7,.42],[32,1,3,.42]]:
 		Art.wall(root,w)
 	for x in [24,31]:
 		for z in [-10,8]:

@@ -3,6 +3,8 @@ const Grid=preload("res://scripts/field_grid.gd")
 const Armory=preload("res://scripts/armory.gd")
 
 static func init_actor(a):
+	if a.peer>0 and not a.profile.has("logbook"):
+		a.profile.logbook={}
 	for item in a.bag:
 		if item.has("policy"):
 			a.policy_ids.append(item.policy)
@@ -47,11 +49,15 @@ static func resolve(world,a,escaped:bool):
 		world.add_box(a.position,"scav_body",drops,[a.role,a.rotation.y,a.outfit])
 	if a.peer<0:
 		return
+	preload("res://scripts/shift.gd").settle(a,escaped)
 	a.profile.gear=a.bag
 	var reward:int=a.kills*105+a.chain_xp+(230 if escaped else 0)+found.size()*20
 	a.profile.xp=int(a.profile.get("xp",0))+reward
 	a.profile.report={"result":"EXTRACTED" if escaped else "LOST IN ACTION","kills":a.kills,"shots":a.shot_index,"secured":secured,
 		"xp":reward,"chain":a.peak_chain,"chain_xp":a.chain_xp,"cause":a.cause,"abandoned":a.abandoned,"found":found,"hits":a.hits,"damage":a.damage,"insured":[],"seconds":int(world.elapsed),"rep":a.profile.reputation.duplicate()}
+	a.profile.report.orders=[]
+	for task in preload("res://scripts/shift.gd").tasks(a.profile,[]):
+		a.profile.report.orders.append(task[0]+"    /    "+task[1])
 	if not NetworkManager.practice:
 		save(a)
 		SaveManager.world.flags.last_exit="extracted" if escaped else "lost"

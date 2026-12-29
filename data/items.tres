@@ -5,6 +5,18 @@
 [resource]
 script = ExtResource("1")
 records = {
+	"battery":{"name":"Car battery","type":"barter","weight":8.4,"price":860},
+	"K47":{"name":"K-47","type":"weapon","price":2050,"weight":3.55},
+	"ammo_762":{"name":"7.62 magazine","type":"ammunition","weight":0.58,"price":280},
+	"empty_762":{"name":"7.62 empty mag","type":"empty_mag","weight":0.2,"price":72},
+	"loose_762":{"name":"7.62 loose rounds","type":"loose","weight":0.38,"price":155},
+	"brake":{"name":"Ridge brake","type":"mod","weight":0.13,"price":480},
+	"reflex":{"name":"Reflex sight","type":"mod","weight":0.18,"price":870},
+	"scope":{"name":"Patrol optic","type":"mod","weight":0.44,"price":1220},
+	"short_barrel":{"name":"Stub barrel","type":"mod","weight":0.28,"price":660},
+	"pad":{"name":"Recoil pad","type":"mod","weight":0.2,"price":590},
+	"angle":{"name":"Angled grip","type":"mod","weight":0.12,"price":480},
+	"speedwell":{"name":"Flared magwell","type":"mod","weight":0.16,"price":620},
 	"Sidearm":{"name":"9mm pistol","type":"weapon","price":750,"weight":0.93},
 	"tourniquet": {"name":"Tourniquet","type":"medical","weight":0.1,"price":550},
 	"grenade": {"name":"Fragmentation","type":"ordnance","weight":0.45,"price":750},

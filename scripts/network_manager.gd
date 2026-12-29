@@ -287,7 +287,7 @@ func lobby_order(op:String,x:String,y:String,i:int,j:int,r:bool):
 		"prepare":GameManager.prepare_kit(x)
 		"recover":GameManager.recover()
 		"collect":GameManager.collect_jobs()
-		"insure","mod":GameManager.workshop(op,i,x)
+		"insure","mod","save_build","apply_build":GameManager.workshop(op,i,x)
 		"kit":
 			if GameManager.LOADOUTS.has(x):
 				GameManager.selected_loadout=x

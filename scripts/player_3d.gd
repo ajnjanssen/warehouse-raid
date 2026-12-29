@@ -36,6 +36,11 @@ var weapon_id:=""
 var outfit:=0
 var recoil:=0.0
 var kills:=0
+var hold_id:=-1
+var hold_time:=0.0
+var hold_key:=""
+var fatal_gun:Dictionary={}
+var kill_range:=0.0
 const CHAIN_WINDOW:=6.0
 const HEALTH={"Scav":72,"PMC":100,"Guard":105,"Raider":118,"Boss":158}
 var vitality:=100
@@ -175,6 +180,8 @@ func animate(delta: float):
 	flash.position.z=-model.muzzle
 	dust.emitting=beam.visible
 	if just_fired:
+		var forward:Vector3=-global_basis.z
+		preload("res://scripts/impact.gd").flare(get_parent(),gun.to_global(Vector3(0,0,-model.muzzle)),forward,false,"suppressor" in mods)
 		smoke.restart()
 		flash.light_energy=7.5
 	else:

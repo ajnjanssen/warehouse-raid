@@ -59,7 +59,7 @@ static func footprint(it:Dictionary)->Vector2i:
 		"weapon": s=Vector2i(2 if it.id=="Sidearm" else 3,1)
 		"armor","pack": s=Vector2i(2,2)
 		"rig","helmet": s=Vector2i(2,1)
-	if it.get("id","")=="medkit":
+	if it.get("id","") in ["medkit","battery"]:
 		s=Vector2i(2,1)
 	return Vector2i(s.y,s.x) if it.get("rotated",false) else s
 
@@ -527,10 +527,9 @@ func refresh():
 				treat.pressed.connect(func():act("use",k,i))
 	else:
 		grid=section("FIELD ORDERS",1)
-		for id in GameManager.active_quests():
-			var q:=GameManager.get_quest(id)
+		for task in host.journal:
 			var label:=Label.new()
-			label.text=q.name+"\n"+q.description+"\n"+("Carried" if bag.any(func(it):return it.get("id","")==q.item_id) else "Find objective")
+			label.text=task[0]+"\n"+task[1]
 			grid.add_child(label)
 
 func service(action:String,part:=""):
@@ -543,6 +542,10 @@ func service(action:String,part:=""):
 		info.text="Insufficient funds or missing part. Check Rook's stock."
 
 func build_panel():
+	if menu:
+		hide()
+		host._gunsmith(current)
+		return
 	var w:=item(current)
 	if w.get("type","")!="weapon":
 		return
@@ -557,7 +560,7 @@ func build_panel():
 	var label:=Label.new()
 	label.text="Ergo %d     Recoil %d%%     Reload %.2fs     Length +%.0f cm"%[stats.ergo,roundi(stats.recoil*100),Armory.reload_seconds(w),stats.length*100]
 	box.add_child(label)
-	for part in ["suppressor","barrel","handguard","stock","grip","device"]:
+	for part in w.get("mods",[]):
 		var btn:=Button.new()
 		var installed:bool=part in w.get("mods",["device"])
 		btn.text=("REMOVE     " if installed else "INSTALL     ")+LootDatabase.ITEMS[part].name

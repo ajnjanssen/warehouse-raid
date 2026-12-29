@@ -1,4 +1,11 @@
 extends Node3D
+const Plant=preload("res://scripts/plant.gd")
+var last_obstacles:=Vector3.INF
+const Shift=preload("res://scripts/shift.gd")
+var journal:Array=[]
+var journal_open:=false
+var journal_page:=0
+var journal_ids:Array=[]
 const Art = preload("res://scripts/industrial.gd")
 const Armory=preload("res://scripts/armory.gd")
 const Actor = preload("res://scripts/player_3d.gd")
@@ -22,7 +29,7 @@ var camera := Camera3D.new()
 var sight := ShaderMaterial.new()
 var player
 var local := 1
-var evac := Vector3(17,0,-12)
+var evac := Plant.EAST
 var beacon := OmniLight3D.new()
 var rng := RandomNumberGenerator.new()
 var sequence := 0
@@ -65,9 +72,10 @@ func _ready():
 		aim_cursor=get_viewport().get_visible_rect().size*Vector2(.5,.32)
 	rng.seed = int(SaveManager.world.seed)+int(Time.get_unix_time_from_system())
 	if NetworkManager.location:
-		evac = Vector3(-17,0,-12)
+		evac = Plant.WEST
 	Art.warehouse(self)
 	factory.build(self)
+	Plant.build(self)
 	AudioManager.start(self)
 	for x in [-14,14]:
 		var door := Art.solid(self,Vector3(x,1.2,0),Vector3(2,.0+2.4,.24),4)
@@ -128,7 +136,7 @@ func _ready():
 
 func setup_lights():
 	var sky:=DirectionalLight3D.new()
-	sky.light_energy=.48
+	sky.light_energy=.44
 	sky.light_color=Color("e5e3d7")
 	sky.rotation_degrees=Vector3(-42,-35,0)
 	sky.shadow_enabled=true
@@ -148,7 +156,7 @@ func setup_lights():
 	env.background_color = Color.BLACK
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("a6adb0")
-	env.ambient_light_energy = .32
+	env.ambient_light_energy = .38
 	var world := WorldEnvironment.new()
 	world.environment = env
 	add_child(world)
@@ -172,7 +180,7 @@ func setup_lights():
 	Art.part(self,evac+Vector3(0,1.7,-1.7),Vector3(.33,.22,.33),"68aa68",false,true,true)
 
 func rebuild():
-	grid.region = Rect2i(-42,-32,111,85)
+	grid.region = Rect2i(-42,-110,193,163)
 	grid.cell_size = Vector2(.5,.5)
 	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	grid.update()
@@ -191,8 +199,17 @@ func rebuild():
 						grid.set_point_solid(Vector2i(x,z))
 	grid.fill_solid_region(Rect2i(-12,6,5,13))
 	grid.fill_solid_region(Rect2i(8,-15,5,13))
-	sight.set_shader_parameter("count",mini(blocks.size(),80))
-	var padded := blocks.duplicate()
+	last_obstacles=Vector3.INF
+
+func nearby_walls():
+	if last_obstacles.distance_squared_to(player.position)<.49:
+		return
+	last_obstacles=player.position
+	var padded:=PackedVector4Array()
+	for b in blocks:
+		if b.x<player.position.x+25 and b.z>player.position.x-25 and b.y<player.position.z+18 and b.w>player.position.z-18:
+			padded.append(b)
+	sight.set_shader_parameter("count",mini(padded.size(),80))
 	padded.resize(80)
 	sight.set_shader_parameter("obstacles",padded)
 
@@ -206,7 +223,10 @@ func spawn(id:int,p:Vector3,role:String,data:Dictionary={}):
 	if a.bag.is_empty():
 		a.bag.resize(Armory.SIZE)
 		a.bag.fill({})
-		a.bag[24] = LootDatabase.make_item("Scout" if role=="Scav" else "Rifleman")
+		a.bag[24] = LootDatabase.make_item("Scout" if role=="Scav" else ("K47" if role=="Boss" or (role=="PMC" and id%3==0) else "Rifleman"))
+		if role=="Boss":
+			a.bag[24].mods=["device","reflex","brake","handguard"]
+			a.bag[24].weight=4.1
 		if role!="Scav":
 			a.bag[27] = LootDatabase.make_item("plate")
 			a.bag[26] = LootDatabase.make_item("helmet")
@@ -221,7 +241,7 @@ func spawn(id:int,p:Vector3,role:String,data:Dictionary={}):
 			var w:Dictionary=a.bag[chosen]
 			if Armory.count(w)==0:
 				Armory.load_magazine(w,a.bag,Armory.ammo_slot(a.bag,w))
-	a.automatic=id>0 and a.bag[a.selected].get("id","") in ["Rifleman","Scout"]
+	a.automatic=id>0 and a.bag[a.selected].get("id","") in ["Rifleman","Scout","K47"]
 	Outcome.init_actor(a)
 	a.destination = p
 	actors[id] = a
@@ -358,6 +378,8 @@ func inflict(source,victim,part:int,amount:int,crit:=false,origin:Variant=null,m
 	victim.wound(part,amount)
 	var dealt:int=before-(victim.vitality if victim.peer<0 else victim.limbs[part])
 	if dealt>0:
+		victim.fatal_gun=source.bag[source.selected].duplicate(true) if method=="" and origin==null and source.peer>0 else {}
+		victim.kill_range=victim.position.distance_to(point)
 		victim.last_attacker=source.peer
 		victim.last_hit_at=elapsed
 		victim.last_hit_part=part
@@ -386,12 +408,14 @@ func check_objectives(a):
 		var q:=GameManager.get_quest(id)
 		if q.is_empty():
 			continue
-		for it in a.bag:
-			if it.get("id","")==q.item_id and it.get("fresh",false):
-				acquired[key]=true
-				Actions.message(a,"OBJECTIVE   /   "+q.name+"   ·   Extract with the item")
-				feedback(a.peer,"objective",[])
-				break
+		var req:=Shift.requirement(q)
+		if req.is_empty():
+			continue
+		var needed:=int(req[1])-Shift.item_count(a.profile.stash,req[0])
+		if needed>0 and Shift.item_count(a.bag,req[0],true)>=needed:
+			acquired[key]=true
+			Actions.message(a,"OBJECTIVE   /   "+q.name+"   ·   Extract with the cargo")
+			feedback(a.peer,"objective",[])
 
 func try_grenade(a,target,d:float)->bool:
 	if a.role not in ["PMC","Raider","Guard","Boss"] or a.busy>0 or a.shot_index<2 or a.stagger>0 or a.cooldown>0:
@@ -461,6 +485,12 @@ func advance_grenade(bomb:Dictionary,dt:float):
 	bomb.mesh.queue_free()
 	charges.erase(bomb)
 
+func active_sector(a)->bool:
+	for id in [local,NetworkManager.guest]:
+		if actors.has(id) and actors[id].active and actors[id].position.distance_squared_to(a.position)<484:
+			return true
+	return false
+
 func _physics_process(dt:float):
 	if ending:
 		return
@@ -484,6 +514,8 @@ func _physics_process(dt:float):
 				resolve(a,false)
 				continue
 			if id<0:
+				if not active_sector(a) and a.last_hit_at<elapsed-9 and a.busy<=0 and not a.wounds.any(func(w):return "leed" in w):
+					continue
 				if a.stunned>0:
 					a.flags=0
 					a.velocity=a.impulse
@@ -495,7 +527,10 @@ func _physics_process(dt:float):
 				a.input=Vector2.ZERO
 			simulate(a,dt)
 			a.update_gear()
-			check_objectives(a)
+			if id>0 and a.active:
+				Shift.update(self,a,dt)
+				if tick%6==0:
+					check_objectives(a)
 			if not a.active:
 				resolve(a,false)
 		for bomb in charges.duplicate():
@@ -514,6 +549,7 @@ func _physics_process(dt:float):
 		a.animate(dt)
 	if player:
 		var under:=factory.cutaway(player.position,dt)
+		nearby_walls()
 		fog.update(self,player,dt)
 		for crate in crates.values():
 			if crate.pos.y>2 and (multiplayer.is_server() or crate.has("known")):
@@ -522,7 +558,7 @@ func _physics_process(dt:float):
 		var ergonomics:Dictionary=Armory.stats(player.bag[player.selected])
 		var shock:=clampf(player.concussion*.4,0,1)
 		aim_zoom=lerpf(aim_zoom,float(aim),1-exp(-dt*9/ergonomics.handling))
-		camera.size=11.25+aim_zoom*1.85
+		camera.size=11.25+aim_zoom*(1.85+float(ergonomics.zoom))
 		var goal:Vector3=player.position+Vector3.UP*24+look*(2.4+aim_zoom*2.85)+player.basis.x*player.lean*1.68
 		goal+=Vector3(sin(elapsed*7.7),0,cos(elapsed*5.2))*.135*shock
 		var follow:Vector3=(camera.position-shake_offset).lerp(goal,1-exp(-dt*11/ergonomics.handling))
@@ -541,6 +577,9 @@ func _physics_process(dt:float):
 		AudioManager.listen(player,dt)
 		if multiplayer.is_server():
 			hud.in_reach=Actions.close_target(self,player)!=null
+			if tick%10==1:
+				journal=Shift.tasks(player.profile,player.bag)
+				journal_ids=player.profile.active.filter(func(id):return id not in player.profile.done)
 		hud.update(self,player,Actions.options(self,player) if multiplayer.is_server() else remote_options)
 		if player.active and elapsed>chime_at:
 			for c in crates.values():
@@ -549,7 +588,7 @@ func _physics_process(dt:float):
 					chime_at=elapsed+2.7
 					break
 	for light in lights:
-		light.light_energy = (3.7 if randf()>.003 else .6) if power else 0
+		light.light_energy = (3.15 if randf()>.003 else .6) if power else 0
 	beacon.light_energy=3+sin(Time.get_ticks_msec()*(.018 if player and player.job=="extract" else .006))*2
 
 func read_input():
@@ -596,6 +635,9 @@ func _input(e):
 	if not player or not player.active or loss_panel:
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
+		if e.keycode==KEY_J and not ui.visible:
+			journal_open=not journal_open
+			return
 		if e.keycode==KEY_M:
 			AudioManager.silent=not AudioManager.silent
 			hud.local_text="Music off" if AudioManager.silent else "Music on"
@@ -637,7 +679,10 @@ func _input(e):
 		if commands.has(e.keycode):
 			send(commands[e.keycode])
 	if e is InputEventMouseButton and e.pressed and not ui.visible and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
-		hud.scroll(1 if e.button_index==MOUSE_BUTTON_WHEEL_DOWN else -1)
+		if journal_open:
+			journal_page=posmod(journal_page+(1 if e.button_index==MOUSE_BUTTON_WHEEL_DOWN else -1),maxi(1,ceili(journal.size()/7.0)))
+		else:
+			hud.scroll(1 if e.button_index==MOUSE_BUTTON_WHEEL_DOWN else -1)
 	if e is InputEventMouseButton and e.pressed and e.button_index==MOUSE_BUTTON_MIDDLE and not ui.visible:
 		send("melee")
 	if e is InputEventMouseButton and e.pressed and e.button_index==1 and not ui.visible:
@@ -723,7 +768,7 @@ func apply_order(id:int,action:String,i:int,j:int,r:bool):
 				var choice:int=Armory.WEAPONS[i]
 				if not a.bag[choice].is_empty() and choice!=a.selected:
 					a.selected=choice
-					a.automatic=a.bag[choice].id in ["Rifleman","Scout"]
+					a.automatic=a.bag[choice].id in ["Rifleman","Scout","K47"]
 					start(a,"draw",.17)
 			elif i>=3 and i<=8:
 				var n:=3
@@ -796,7 +841,7 @@ func use(a,i:int,j:int):
 			start(a,"reload",Armory.reload_seconds(a.bag[a.selected]),i)
 	elif item.type=="weapon" and i in [24,25,30]:
 		a.selected=i
-		a.automatic=item.id in ["Rifleman","Scout"]
+		a.automatic=item.id in ["Rifleman","Scout","K47"]
 		apply_order(a.peer,"reload",-1,-1,false)
 
 func can_treat(a,j:int,id:String)->bool:
@@ -1004,6 +1049,8 @@ func fire(a):
 	var spread:float=(.003 if a.flags&2 else .009)+a.recoil+a.travel.length()*.003+a.suppression*.012
 	a.recoil=minf(.032,a.recoil+(.016 if w.id=="Scout" else .021)*float(stats.recoil))
 	spread*=float(stats.handling)
+	if a.flags&2:
+		spread*=float(stats.accuracy)
 	if a.sneaking:
 		spread*=.7
 	if a.wounds[3]=="Fracture" or a.wounds[4]=="Fracture":
@@ -1092,7 +1139,7 @@ func floor_at(pos:Vector3)->String:
 	for patch in factory.GLASS:
 		if pos.distance_squared_to(patch)<.95:
 			return "glass"
-	if pos.z>=16:
+	if pos.z>=16 and pos.x<21:
 		for bush in Art.BUSHES:
 			if pos.distance_to(bush)<1.2:
 				return "brush"
@@ -1153,6 +1200,8 @@ func sound(pos:Vector3,kind:String,radius:float,source:=0):
 
 func play_event(pos:Vector3,kind:String):
 	AudioManager.play(pos,kind)
+	if kind=="blast" and player and clear(player.eye(),pos+Vector3.UP*.45):
+		Impact.flare(self,pos+Vector3.UP*.36,Vector3.FORWARD,true)
 	if kind not in ["rifle","carbine","shotgun","blast"] or not player or not clear(player.eye(),pos+Vector3.UP):
 		return
 	var wave:=MeshInstance3D.new()
@@ -1177,6 +1226,7 @@ func resolve(a,escaped:bool):
 		var fresh:bool=attacker!=null and elapsed-a.last_hit_at<9.0
 		if a.peer<0 and fresh and attacker.peer>0 and attacker.active:
 			attacker.kills+=1
+			Shift.kill(self,attacker,a)
 			attacker.chain=attacker.chain+1 if elapsed<=attacker.chain_until else 1
 			attacker.chain_until=elapsed+Actor.CHAIN_WINDOW
 			attacker.peak_chain=maxi(attacker.peak_chain,attacker.chain)
@@ -1246,7 +1296,7 @@ func snapshot(id:int)->Dictionary:
 	for bomb in charges:
 		if clear(p.eye(),bomb.mesh.position):
 			grenades.append([bomb.mesh.position,bomb.time])
-	return {"actors":views,"boxes":boxes,"melee":p.melee_lock<=0 and Actions.close_target(self,p)!=null,"choices":Actions.options(self,p),"notice":[p.note,p.note_left],"locked":[doors[0].get_meta("locked"),doors[1].get_meta("locked")],"doors":[doors[0].visible,doors[1].visible],"breach":[doors[0].has_meta("breached"),doors[1].has_meta("breached")],"power":power,"events":fx,"active":p.active,"limbs":p.limbs,"wounds":p.wounds,"pain":p.pain,"stress":p.suppression,"grenades":grenades,"job":p.job}
+	return {"ids":p.profile.active.filter(func(q):return q not in p.profile.done),"journal":Shift.tasks(p.profile,p.bag),"hold":[p.hold_id,p.hold_time],"actors":views,"boxes":boxes,"melee":p.melee_lock<=0 and Actions.close_target(self,p)!=null,"choices":Actions.options(self,p),"notice":[p.note,p.note_left],"locked":[doors[0].get_meta("locked"),doors[1].get_meta("locked")],"doors":[doors[0].visible,doors[1].visible],"breach":[doors[0].has_meta("breached"),doors[1].has_meta("breached")],"power":power,"events":fx,"active":p.active,"limbs":p.limbs,"wounds":p.wounds,"pain":p.pain,"stress":p.suppression,"grenades":grenades,"job":p.job}
 
 func render_state(s:Dictionary):
 	while remote_grenades.size()<s.grenades.size():
@@ -1287,6 +1337,10 @@ func render_state(s:Dictionary):
 	player.active=s.active
 	player.visible=player.active
 	remote_options=s.choices
+	journal=s.journal
+	journal_ids=s.ids
+	player.hold_id=s.hold[0]
+	player.hold_time=s.hold[1]
 	hud.in_reach=s.melee
 	player.note=s.notice[0]
 	player.note_left=s.notice[1]

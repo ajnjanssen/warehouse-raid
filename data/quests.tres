@@ -27,7 +27,7 @@ entries = [
 		"id": "tool_crate",
 		"name": "Cut the Supply Line",
 		"trader": "Quartermaster Hale",
-		"description": "Locate the marked tool crate by the center or east freight pallets.",
+		"description": "Locate the marked tool crate in the north boiler wing.",
 		"item_name": "Marked Tool Crate",
 		"item_id": "quest_tool_crate",
 		"reward": 3800,
@@ -39,12 +39,12 @@ entries = [
 	},
 	{
 		"id":"ledger", "name":"Off the Books", "trader":"Fixer Rook",
-		"description":"Bring back the ledger from the southeast dispatch area.",
+		"description":"Bring back the ledger from the east freight yard.",
 		"item_name":"Smuggler's ledger", "item_id":"quest_ledger", "reward":3700,
 	},
 	{
 		"id":"sutures", "name":"Last Stitch", "trader":"Medic Varga",
-		"description":"Recover the sterile supplies near the central aisle.",
+		"description":"Recover the sterile supplies at the southeast field clinic.",
 		"item_name":"Sterile supplies", "item_id":"quest_sutures", "reward":3300,
 	},
 ]
